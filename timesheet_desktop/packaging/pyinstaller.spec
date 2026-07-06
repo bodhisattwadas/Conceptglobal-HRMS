@@ -9,7 +9,7 @@ SRC = ROOT / "src"
 
 
 a = Analysis(
-    [str(SRC / "timesheet_desktop" / "__main__.py")],
+    [str(ROOT / "packaging" / "pyinstaller_entry.py")],
     pathex=[str(SRC)],
     binaries=[],
     datas=[],
@@ -43,4 +43,5 @@ coll = COLLECT(
     upx_exclude=[],
     name="TimesheetDesktop",
 )
+
 
