@@ -2,19 +2,17 @@
 
 Standalone Python desktop application for project/task-based timesheets.
 
-This first build uses only the Python standard library:
+This build uses only the Python standard library:
 
 - Tkinter for the desktop UI
 - SQLite for local storage
 - `unittest` for tests
 
-It is intentionally dependency-light so the app can run immediately inside this repository. A later UI pass can move the same service/database layer to PySide6.
-
 ## Run
 
 ```bash
 cd timesheet_desktop
-python run.py
+python -m timesheet_desktop
 ```
 
 The app starts with a Laravel login screen and syncs timesheets through:
@@ -52,9 +50,27 @@ cd timesheet_desktop
 python -B -m unittest discover -s tests
 ```
 
-## Build EXE Later
+## Build Windows Installer
 
-```bash
-pip install pyinstaller
-pyinstaller packaging/pyinstaller.spec --clean --noconfirm
+Prerequisites:
+
+- Python 3.11 or later
+- PyInstaller: `python -m pip install pyinstaller`
+- Inno Setup 6 installed on Windows
+
+Build the app folder and installer:
+
+```powershell
+cd timesheet_desktop
+powershell -ExecutionPolicy Bypass -File packaging\build-windows.ps1
 ```
+
+If Inno Setup is not installed yet, you can still build the app folder only:
+
+```powershell
+cd timesheet_desktop
+python -m PyInstaller packaging\pyinstaller.spec --clean --noconfirm
+```
+
+The PyInstaller app folder is written to `dist\TimesheetDesktop`.
+The installer output is written to `dist\installer\TimesheetDesktop-Setup.exe`.

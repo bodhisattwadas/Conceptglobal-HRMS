@@ -4,11 +4,13 @@
 from pathlib import Path
 
 
-ROOT = Path.cwd()
+ROOT = Path(SPECPATH).resolve().parent
+SRC = ROOT / "src"
+
 
 a = Analysis(
-    [str(ROOT / "run.py")],
-    pathex=[str(ROOT / "src")],
+    [str(SRC / "timesheet_desktop" / "__main__.py")],
+    pathex=[str(SRC)],
     binaries=[],
     datas=[],
     hiddenimports=[],
