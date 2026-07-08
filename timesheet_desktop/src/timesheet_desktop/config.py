@@ -4,6 +4,7 @@ import os
 
 APP_NAME = "Timesheet Desktop"
 APP_VENDOR = "ConceptGlobal"
+DEFAULT_API_BASE_URL = "https://hrms.consolinfotech.com/"
 
 
 def project_root() -> Path:
@@ -27,3 +28,4 @@ def database_path() -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         return path
     return data_dir() / "timesheet.db"
+

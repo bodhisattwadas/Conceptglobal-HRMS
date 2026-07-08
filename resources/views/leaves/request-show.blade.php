@@ -1,47 +1,60 @@
-@extends('layouts.app', ['heading' => 'Leaves', 'subheading' => 'My Time Off'])
-
+@extends('layouts.app', ['heading' => 'Leaves', 'subheading' => 'Leave Request'])
 
 @section('content')
     @include('leaves._nav', ['appTitle' => 'Leaves'])
 
     <div class="oh-page-title">
-        <h1>My Time Off / {{ $leaveRequest->employee->full_name }} on {{ $leaveRequest->leaveType->name }}: {{ $leaveRequest->duration_hours }} hours on {{ $leaveRequest->from_date->format('Y-m-d') }}</h1>
-        <div class="small text-secondary">2 / 2 &nbsp; <i class="bi bi-chevron-left"></i> &nbsp; <i class="bi bi-chevron-right"></i></div>
+        <h1>Leave Request / {{ $leaveRequest->employee->full_name }} / {{ $leaveRequest->leaveType->name }}</h1>
+        <div class="small text-secondary">{{ $leaveRequest->from_date->format('Y') }}</div>
     </div>
     <div class="oh-actions">
         <div class="d-flex gap-2">
-            <button class="btn btn-oh">Edit</button>
             <a href="{{ route('leaves.requests.create') }}" class="btn btn-oh-light">Create</a>
+            <a href="{{ route('leaves.requests') }}" class="btn btn-oh-light">Approvals</a>
         </div>
         <button class="btn btn-oh-light"><i class="bi bi-gear-fill"></i> Action</button>
         <div></div>
     </div>
     <div class="px-3 py-1 bg-white border-bottom d-flex justify-content-between">
         <div class="d-flex gap-1">
-            <form method="post" action="{{ route('leaves.requests.approve', $leaveRequest) }}">
-                @csrf
-                @method('patch')
-                <button class="btn btn-oh btn-sm">Approve</button>
-            </form>
-            <form method="post" action="{{ route('leaves.requests.refuse', $leaveRequest) }}">
-                @csrf
-                @method('patch')
-                <button class="btn btn-oh-light btn-sm">Refuse</button>
-            </form>
-            <form method="post" action="{{ route('leaves.requests.draft', $leaveRequest) }}">
+            @if($leaveRequest->status === 'to_approve')
+                <form method="post" action="{{ route('leaves.approvals.approve', $leaveRequest) }}">
+                    @csrf
+                    @method('patch')
+                    <button class="btn btn-oh btn-sm">Approve</button>
+                </form>
+                <form method="post" action="{{ route('leaves.approvals.refuse', $leaveRequest) }}">
+                    @csrf
+                    @method('patch')
+                    <button class="btn btn-oh-light btn-sm">Refuse</button>
+                </form>
+            @endif
+            <form method="post" action="{{ route('leaves.approvals.draft', $leaveRequest) }}">
                 @csrf
                 @method('patch')
                 <button class="btn btn-oh-light btn-sm">Mark as Draft</button>
             </form>
         </div>
         <div class="oh-statusbar">
-            @foreach (['to_approve' => 'To Approve', 'approved' => 'Approved'] as $state => $label)
+            @foreach (['draft' => 'Draft', 'to_approve' => 'To Approve', 'approved' => 'Approved', 'refused' => 'Refused'] as $state => $label)
                 <span @class(['oh-state', 'active' => $leaveRequest->status === $state])>{{ $label }}</span>
             @endforeach
         </div>
     </div>
+
+    @if ($errors->any())
+        <div class="leave-alert">{{ $errors->first() }}</div>
+    @endif
+
     <div class="oh-pattern">
         <div class="oh-sheet">
+            <div class="leave-balance-strip">
+                <div><span>Annual Entitlement</span><strong>{{ number_format((float) $balance['entitlement'], 2) }}</strong></div>
+                <div><span>Used Approved</span><strong>{{ number_format((float) $balance['used'], 2) }}</strong></div>
+                <div><span>Remaining</span><strong>{{ number_format((float) $balance['remaining'], 2) }}</strong></div>
+                <div><span>This Request</span><strong>{{ number_format((float) $leaveRequest->duration_days, 2) }}</strong></div>
+            </div>
+
             <div class="oh-row">
                 <div class="oh-label">Time Off Type</div>
                 <div class="oh-value">{{ $leaveRequest->leaveType->name }}</div>
@@ -50,9 +63,9 @@
                 <div class="oh-label">Dates</div>
                 <div class="oh-value">From {{ $leaveRequest->from_date->format('d/m/Y') }} To {{ $leaveRequest->to_date->format('d/m/Y') }}</div>
                 <div class="oh-label">Company</div>
-                <div class="oh-value">My Company (San Francisco)</div>
+                <div class="oh-value">{{ $leaveRequest->company?->name ?? 'No company selected' }}</div>
                 <div class="oh-label">Duration</div>
-                <div class="oh-value">{{ $leaveRequest->duration_days }} Days ({{ $leaveRequest->duration_hours }} Hours)</div>
+                <div class="oh-value">{{ number_format((float) $leaveRequest->duration_days, 2) }} Days ({{ number_format((float) $leaveRequest->duration_hours, 2) }} Hours)</div>
                 <div class="oh-label">Description</div>
                 <div class="oh-value">{{ $leaveRequest->description }}</div>
             </div>
@@ -60,6 +73,7 @@
             <div class="mt-4">
                 <ul class="nav nav-tabs">
                     <li class="nav-item"><button class="nav-link active">Pending Works</button></li>
+                    <li class="nav-item"><button class="nav-link">Approval Trail</button></li>
                 </ul>
                 <table class="oh-list-table mt-3">
                     <thead>
@@ -67,23 +81,26 @@
                         <th>Task</th>
                         <th>Project</th>
                         <th>Description</th>
-                        <th style="width: 40px"></th>
                     </tr>
                     </thead>
                     <tbody>
-                    @foreach ($leaveRequest->pendingWorks as $work)
+                    @forelse ($leaveRequest->pendingWorks as $work)
                         <tr>
                             <td>{{ $work->task }}</td>
                             <td>{{ $work->project }}</td>
                             <td>{{ $work->description }}</td>
-                            <td><i class="bi bi-trash"></i></td>
                         </tr>
-                    @endforeach
-                    <tr>
-                        <td colspan="4" class="text-purple">Add a line</td>
-                    </tr>
+                    @empty
+                        <tr><td colspan="3" class="text-secondary">No pending work added.</td></tr>
+                    @endforelse
                     </tbody>
                 </table>
+
+                <div class="leave-audit">
+                    @if($leaveRequest->requested_at)<div>Requested on {{ $leaveRequest->requested_at->format('d/m/Y H:i') }}</div>@endif
+                    @if($leaveRequest->approved_at)<div>Approved by {{ $leaveRequest->approved_by }} on {{ $leaveRequest->approved_at->format('d/m/Y H:i') }} (IP: {{ $leaveRequest->approved_ip }})</div>@endif
+                    @if($leaveRequest->refused_at)<div>Refused by {{ $leaveRequest->refused_by }} on {{ $leaveRequest->refused_at->format('d/m/Y H:i') }} (IP: {{ $leaveRequest->refused_ip }})</div>@endif
+                </div>
             </div>
         </div>
         <div class="oh-chatter">
@@ -100,5 +117,13 @@
 @push('styles')
     <style>
         .content > section { padding-bottom: 0 !important; }
+        .leave-alert { background: #fef3f2; border: 1px solid #fecdca; color: #b42318; padding: 10px 16px; }
+        .leave-balance-strip { display: grid; gap: 10px; grid-template-columns: repeat(4, 1fr); margin-bottom: 24px; }
+        .leave-balance-strip div { background: #f8fafc; border: 1px solid #dfe3e8; padding: 12px; }
+        .leave-balance-strip span { color: #667085; display: block; font-size: 12px; margin-bottom: 5px; text-transform: uppercase; }
+        .leave-balance-strip strong { color: #344054; display: block; font-size: 24px; }
+        .leave-audit { border-top: 1px solid #eaecf0; color: #475467; margin-top: 18px; padding-top: 12px; }
+        @media (max-width: 900px) { .leave-balance-strip { grid-template-columns: 1fr; } }
     </style>
 @endpush
+

@@ -7,25 +7,120 @@ use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveSetting;
 use App\Models\LeaveType;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class LeaveController extends Controller
 {
-    public function types(): View
+    public function types(Request $request): View
     {
+        $search = $request->string('search')->trim()->toString();
+
         return view('leaves.types', [
-            'types' => LeaveType::orderByRaw("CASE name WHEN 'Paid Time Off' THEN 1 WHEN 'Compensatory Days' THEN 2 WHEN 'Sick Time Off' THEN 3 WHEN 'Unpaid' THEN 4 WHEN 'Parental Leaves' THEN 5 WHEN 'Extra Hours' THEN 6 ELSE 99 END")
+            'types' => LeaveType::query()
+                ->withCount('leaveRequests')
+                ->when($search !== '', fn ($query) => $query->where('name', 'like', "%{$search}%"))
+                ->orderByRaw("CASE name WHEN 'Paid Time Off' THEN 1 WHEN 'Sick Time Off' THEN 2 WHEN 'Casual Leave' THEN 3 WHEN 'Compensatory Days' THEN 4 WHEN 'Unpaid Leave' THEN 5 WHEN 'Maternity Leave' THEN 6 WHEN 'Paternity Leave' THEN 7 WHEN 'Bereavement Leave' THEN 8 WHEN 'Work From Home' THEN 9 ELSE 99 END")
                 ->orderBy('name')
-                ->paginate(20),
+                ->paginate(20)
+                ->withQueryString(),
+            'search' => $search,
         ]);
     }
 
-    public function requests(): View
+    public function createType(): View
     {
+        return view('leaves.type-form', [
+            'type' => new LeaveType([
+                'approval' => 'By Employee Manager',
+                'color' => '#6f5b9a',
+                'is_paid' => true,
+                'default_days' => 12,
+            ]),
+        ]);
+    }
+
+    public function storeType(Request $request): RedirectResponse
+    {
+        $data = $this->validateLeaveType($request);
+
+        LeaveType::create($data);
+
+        return redirect()->route('leaves.types')->with('status', 'Time off type created.');
+    }
+
+    public function editType(LeaveType $leaveType): View
+    {
+        return view('leaves.type-form', [
+            'type' => $leaveType,
+        ]);
+    }
+
+    public function updateType(Request $request, LeaveType $leaveType): RedirectResponse
+    {
+        $leaveType->update($this->validateLeaveType($request, $leaveType));
+
+        return redirect()->route('leaves.types')->with('status', 'Time off type updated.');
+    }
+
+    public function destroyType(LeaveType $leaveType): RedirectResponse
+    {
+        if ($leaveType->leaveRequests()->exists()) {
+            return back()->withErrors(['type' => 'This time off type is used by leave requests and cannot be deleted.']);
+        }
+
+        $leaveType->delete();
+
+        return redirect()->route('leaves.types')->with('status', 'Time off type deleted.');
+    }
+
+    public function requests(Request $request): View
+    {
+        $status = $request->string('status')->toString();
+        $year = (int) $request->integer('year', now()->year);
+
+        $requests = LeaveRequest::with('employee', 'leaveType', 'company')
+            ->when($status !== '', fn ($query) => $query->where('status', $status))
+            ->whereYear('from_date', $year)
+            ->latest()
+            ->paginate(20)
+            ->withQueryString();
+
         return view('leaves.requests', [
-            'requests' => LeaveRequest::with('employee', 'leaveType', 'company')->latest()->paginate(20),
+            'requests' => $requests,
+            'status' => $status,
+            'year' => $year,
+            'settings' => $this->leaveSettings(),
+            'summary' => $this->leaveSummary($year),
+        ]);
+    }
+
+    public function approvals(Request $request): View
+    {
+        return $this->requests($request);
+    }
+
+    public function reporting(Request $request): View
+    {
+        $year = (int) $request->integer('year', now()->year);
+        $employees = Employee::active()->orderBy('first_name')->get();
+        $approvedRequests = LeaveRequest::with('employee', 'leaveType')
+            ->where('status', 'approved')
+            ->whereYear('from_date', $year)
+            ->get();
+
+        return view('leaves.reporting', [
+            'year' => $year,
+            'settings' => $this->leaveSettings(),
+            'summary' => $this->leaveSummary($year),
+            'employeeBalances' => $employees->map(fn (Employee $employee) => $this->employeeBalanceRow($employee, $year)),
+            'monthlyUsage' => $this->monthlyUsage($approvedRequests),
+            'recentApproved' => $approvedRequests->sortByDesc('approved_at')->take(15)->values(),
         ]);
     }
 
@@ -35,6 +130,7 @@ class LeaveController extends Controller
             'employees' => Employee::active()->orderBy('first_name')->get(),
             'types' => LeaveType::orderBy('name')->get(),
             'companies' => Company::orderBy('name')->get(),
+            'settings' => $this->leaveSettings(),
         ]);
     }
 
@@ -49,16 +145,31 @@ class LeaveController extends Controller
             'description' => ['nullable', 'string'],
         ]);
 
-        $from = \Carbon\Carbon::parse($data['from_date']);
-        $to = \Carbon\Carbon::parse($data['to_date']);
-        $days = $from->diffInDays($to) + 1;
+        $employee = Employee::findOrFail($data['employee_id']);
+        $leaveType = LeaveType::findOrFail($data['leave_type_id']);
+        $days = $this->durationDays($data['from_date'], $data['to_date']);
+        $year = Carbon::parse($data['from_date'])->year;
+        $remaining = $this->remainingLeaveDays($employee, $year);
+        $settings = $this->leaveSettings();
+
+        if ($leaveType->is_paid && $days > $remaining) {
+            throw ValidationException::withMessages([
+                'from_date' => "This employee has only {$remaining} leave day(s) remaining for {$year}.",
+            ]);
+        }
+
+        $status = $settings->approval_required ? 'to_approve' : 'approved';
 
         $requestModel = LeaveRequest::create([
             ...$data,
             'duration_days' => $days,
             'duration_hours' => $days * 8,
-            'remaining_legal_leaves' => 39,
-            'status' => 'to_approve',
+            'remaining_legal_leaves' => $leaveType->is_paid ? max(0, $remaining - ($status === 'approved' ? $days : 0)) : $remaining,
+            'status' => $status,
+            'requested_at' => now(),
+            'approved_at' => $status === 'approved' ? now() : null,
+            'approved_by' => $status === 'approved' ? $this->actorName() : null,
+            'approved_ip' => $status === 'approved' ? $request->ip() : null,
         ]);
 
         return redirect()->route('leaves.requests.show', $requestModel)->with('status', 'Leave request created.');
@@ -66,28 +177,63 @@ class LeaveController extends Controller
 
     public function showRequest(LeaveRequest $leaveRequest): View
     {
+        $leaveRequest->load('employee', 'leaveType', 'company', 'pendingWorks');
+        $year = $leaveRequest->from_date->year;
+
         return view('leaves.request-show', [
-            'leaveRequest' => $leaveRequest->load('employee', 'leaveType', 'company', 'pendingWorks'),
+            'leaveRequest' => $leaveRequest,
+            'settings' => $this->leaveSettings(),
+            'balance' => $this->employeeBalanceRow($leaveRequest->employee, $year, $leaveRequest),
         ]);
     }
 
-    public function approve(LeaveRequest $leaveRequest): RedirectResponse
+    public function approve(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
-        $leaveRequest->update(['status' => 'approved']);
+        $leaveRequest->load('employee', 'leaveType');
+        $year = $leaveRequest->from_date->year;
+        $remaining = $this->remainingLeaveDays($leaveRequest->employee, $year, $leaveRequest);
+
+        if ($leaveRequest->leaveType->is_paid && (float) $leaveRequest->duration_days > $remaining) {
+            return back()->withErrors(['leave' => "Cannot approve. Only {$remaining} leave day(s) remain for {$year}."]);
+        }
+
+        $leaveRequest->update([
+            'status' => 'approved',
+            'remaining_legal_leaves' => $leaveRequest->leaveType->is_paid ? max(0, $remaining - (float) $leaveRequest->duration_days) : $remaining,
+            'approved_at' => now(),
+            'approved_by' => $this->actorName(),
+            'approved_ip' => $request->ip(),
+            'refused_at' => null,
+            'refused_by' => null,
+            'refused_ip' => null,
+        ]);
 
         return back()->with('status', 'Leave request approved.');
     }
 
-    public function refuse(LeaveRequest $leaveRequest): RedirectResponse
+    public function refuse(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
-        $leaveRequest->update(['status' => 'refused']);
+        $leaveRequest->update([
+            'status' => 'refused',
+            'refused_at' => now(),
+            'refused_by' => $this->actorName(),
+            'refused_ip' => $request->ip(),
+        ]);
 
         return back()->with('status', 'Leave request refused.');
     }
 
     public function markDraft(LeaveRequest $leaveRequest): RedirectResponse
     {
-        $leaveRequest->update(['status' => 'draft']);
+        $leaveRequest->update([
+            'status' => 'draft',
+            'approved_at' => null,
+            'approved_by' => null,
+            'approved_ip' => null,
+            'refused_at' => null,
+            'refused_by' => null,
+            'refused_ip' => null,
+        ]);
 
         return back()->with('status', 'Leave request moved to draft.');
     }
@@ -95,26 +241,133 @@ class LeaveController extends Controller
     public function settings(): View
     {
         return view('leaves.settings', [
-            'settings' => LeaveSetting::firstOrCreate([]),
+            'settings' => $this->leaveSettings(),
         ]);
     }
 
     public function updateSettings(Request $request): RedirectResponse
     {
-        $settings = LeaveSetting::firstOrCreate([]);
+        $settings = $this->leaveSettings();
         $settings->update($request->validate([
             'email_alias_prefix' => ['nullable', 'string', 'max:120'],
             'email_alias_domain' => ['nullable', 'string', 'max:120'],
             'leave_reminder_days_before' => ['required', 'integer', 'min:0', 'max:365'],
+            'annual_leave_days' => ['required', 'numeric', 'min:0', 'max:365'],
             'leave_reminder_enabled' => ['nullable'],
+            'approval_required' => ['nullable'],
             'employee_shift_enabled' => ['nullable'],
             'vacation_management_enabled' => ['nullable'],
         ]) + [
             'leave_reminder_enabled' => $request->boolean('leave_reminder_enabled'),
+            'approval_required' => $request->boolean('approval_required'),
             'employee_shift_enabled' => $request->boolean('employee_shift_enabled'),
             'vacation_management_enabled' => $request->boolean('vacation_management_enabled'),
         ]);
 
         return back()->with('status', 'Leave settings saved.');
     }
+
+    private function validateLeaveType(Request $request, ?LeaveType $leaveType = null): array
+    {
+        return $request->validate([
+            'name' => [
+                'required',
+                'string',
+                'max:120',
+                Rule::unique('leave_types', 'name')->ignore($leaveType),
+            ],
+            'approval' => ['required', 'string', 'max:120'],
+            'color' => ['required', 'string', 'max:20'],
+            'is_paid' => ['nullable'],
+            'default_days' => ['required', 'numeric', 'min:0', 'max:365'],
+        ]) + [
+            'is_paid' => $request->boolean('is_paid'),
+        ];
+    }
+
+    private function leaveSettings(): LeaveSetting
+    {
+        return LeaveSetting::firstOrCreate([], [
+            'annual_leave_days' => 12,
+            'approval_required' => true,
+        ]);
+    }
+
+    private function durationDays(string $fromDate, string $toDate): float
+    {
+        $from = Carbon::parse($fromDate)->startOfDay();
+        $to = Carbon::parse($toDate)->startOfDay();
+
+        return $from->diffInDays($to) + 1;
+    }
+
+    private function annualEntitlement(): float
+    {
+        return (float) $this->leaveSettings()->annual_leave_days;
+    }
+
+    private function usedLeaveDays(Employee $employee, int $year, ?LeaveRequest $excluding = null): float
+    {
+        return (float) LeaveRequest::query()
+            ->where('employee_id', $employee->id)
+            ->where('status', 'approved')
+            ->whereYear('from_date', $year)
+            ->when($excluding, fn ($query) => $query->whereKeyNot($excluding->id))
+            ->whereHas('leaveType', fn ($query) => $query->where('is_paid', true))
+            ->sum('duration_days');
+    }
+
+    private function remainingLeaveDays(Employee $employee, int $year, ?LeaveRequest $excluding = null): float
+    {
+        return max(0, round($this->annualEntitlement() - $this->usedLeaveDays($employee, $year, $excluding), 2));
+    }
+
+    private function employeeBalanceRow(Employee $employee, int $year, ?LeaveRequest $excluding = null): array
+    {
+        $used = $this->usedLeaveDays($employee, $year, $excluding);
+        $entitlement = $this->annualEntitlement();
+
+        return [
+            'employee' => $employee,
+            'year' => $year,
+            'entitlement' => $entitlement,
+            'used' => $used,
+            'remaining' => max(0, round($entitlement - $used, 2)),
+        ];
+    }
+
+    private function leaveSummary(int $year): array
+    {
+        $requests = LeaveRequest::with('leaveType')->whereYear('from_date', $year)->get();
+
+        return [
+            'year' => $year,
+            'requested' => $requests->count(),
+            'to_approve' => $requests->where('status', 'to_approve')->count(),
+            'approved' => $requests->where('status', 'approved')->count(),
+            'refused' => $requests->where('status', 'refused')->count(),
+            'approved_days' => $requests
+                ->filter(fn (LeaveRequest $request) => $request->status === 'approved' && $request->leaveType?->is_paid)
+                ->sum(fn (LeaveRequest $request) => (float) $request->duration_days),
+        ];
+    }
+
+    private function monthlyUsage(Collection $approvedRequests): Collection
+    {
+        return $approvedRequests
+            ->filter(fn (LeaveRequest $request) => $request->leaveType?->is_paid)
+            ->groupBy(fn (LeaveRequest $request) => $request->from_date->format('Y-m'))
+            ->map(fn (Collection $items, string $month): array => [
+                'month' => $month,
+                'days' => $items->sum(fn (LeaveRequest $request) => (float) $request->duration_days),
+            ])
+            ->sortByDesc('month')
+            ->values();
+    }
+
+    private function actorName(): string
+    {
+        return auth()->user()?->name ?? 'Horilla Admin';
+    }
 }
+

@@ -16,6 +16,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'remaining_amount',
     'status',
     'paid_date',
+    'payment_method',
+    'payment_reference',
+    'repayment_notes',
+    'repaid_at',
+    'repaid_by',
+    'repaid_ip',
 ])]
 class EmployeeLoanInstallment extends Model
 {
@@ -26,6 +32,7 @@ class EmployeeLoanInstallment extends Model
         return [
             'payment_date' => 'date',
             'paid_date' => 'date',
+            'repaid_at' => 'datetime',
             'amount' => 'decimal:2',
             'paid_amount' => 'decimal:2',
             'remaining_amount' => 'decimal:2',

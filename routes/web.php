@@ -52,6 +52,11 @@ Route::get('/employees/{employee}/cv/download', [EmployeeController::class, 'dow
 Route::get('/employees/{employee}/documents/{documentIndex}/download', [EmployeeController::class, 'downloadDocument'])->name('employees.documents.download');
 Route::get('/employees/{employee}/timesheets', [EmployeeController::class, 'timesheets'])->name('employees.timesheets.index');
 Route::get('/loans', [LoanController::class, 'index'])->name('loans.index');
+Route::get('/loan-repayments', [LoanController::class, 'repayments'])->name('loans.repayments.index');
+Route::get('/loans/reporting', [LoanController::class, 'reporting'])->name('loans.reporting');
+Route::get('/loans/reporting/pdf', [LoanController::class, 'downloadReportingPdf'])->name('loans.reporting.pdf');
+Route::get('/loans/configuration', [LoanController::class, 'configuration'])->name('loans.configuration.edit');
+Route::post('/loans/configuration', [LoanController::class, 'updateConfiguration'])->name('loans.configuration.update');
 Route::post('/loans/bulk-delete', [LoanController::class, 'bulkDelete'])->name('loans.bulk-delete');
 Route::get('/loans/create', [LoanController::class, 'create'])->name('loans.create');
 Route::post('/loans', [LoanController::class, 'store'])->name('loans.store');
@@ -59,6 +64,7 @@ Route::get('/loans/{loan}/edit', [LoanController::class, 'edit'])->name('loans.e
 Route::put('/loans/{loan}', [LoanController::class, 'update'])->name('loans.update');
 Route::get('/loans/{loan}', [LoanController::class, 'show'])->name('loans.show');
 Route::post('/loans/{loan}/compute-installments', [LoanController::class, 'computeInstallments'])->name('loans.compute-installments');
+Route::post('/loan-installments/{installment}/repayments', [LoanController::class, 'storeRepayment'])->name('loans.installments.repayments.store');
 Route::post('/loans/{loan}/submit', [LoanController::class, 'submit'])->name('loans.submit');
 Route::post('/loans/{loan}/approve', [LoanController::class, 'approve'])->name('loans.approve');
 Route::post('/loans/{loan}/refuse', [LoanController::class, 'refuse'])->name('loans.refuse');
@@ -66,13 +72,20 @@ Route::post('/loans/{loan}/cancel', [LoanController::class, 'cancel'])->name('lo
 Route::resource('employees', EmployeeController::class)->except(['destroy']);
 
 Route::get('/leaves/types', [LeaveController::class, 'types'])->name('leaves.types');
+Route::get('/leaves/types/create', [LeaveController::class, 'createType'])->name('leaves.types.create');
+Route::post('/leaves/types', [LeaveController::class, 'storeType'])->name('leaves.types.store');
+Route::get('/leaves/types/{leaveType}/edit', [LeaveController::class, 'editType'])->name('leaves.types.edit');
+Route::put('/leaves/types/{leaveType}', [LeaveController::class, 'updateType'])->name('leaves.types.update');
+Route::delete('/leaves/types/{leaveType}', [LeaveController::class, 'destroyType'])->name('leaves.types.destroy');
 Route::get('/leaves/requests', [LeaveController::class, 'requests'])->name('leaves.requests');
+Route::get('/leaves/approvals', [LeaveController::class, 'approvals'])->name('leaves.approvals');
+Route::get('/leaves/reporting', [LeaveController::class, 'reporting'])->name('leaves.reporting');
 Route::get('/leaves/requests/create', [LeaveController::class, 'createRequest'])->name('leaves.requests.create');
 Route::post('/leaves/requests', [LeaveController::class, 'storeRequest'])->name('leaves.requests.store');
 Route::get('/leaves/requests/{leaveRequest}', [LeaveController::class, 'showRequest'])->name('leaves.requests.show');
-Route::patch('/leaves/requests/{leaveRequest}/approve', [LeaveController::class, 'approve'])->name('leaves.requests.approve');
-Route::patch('/leaves/requests/{leaveRequest}/refuse', [LeaveController::class, 'refuse'])->name('leaves.requests.refuse');
-Route::patch('/leaves/requests/{leaveRequest}/draft', [LeaveController::class, 'markDraft'])->name('leaves.requests.draft');
+Route::patch('/leaves/approvals/{leaveRequest}/approve', [LeaveController::class, 'approve'])->name('leaves.approvals.approve');
+Route::patch('/leaves/approvals/{leaveRequest}/refuse', [LeaveController::class, 'refuse'])->name('leaves.approvals.refuse');
+Route::patch('/leaves/approvals/{leaveRequest}/draft', [LeaveController::class, 'markDraft'])->name('leaves.approvals.draft');
 Route::get('/leaves/settings', [LeaveController::class, 'settings'])->name('leaves.settings');
 Route::post('/leaves/settings', [LeaveController::class, 'updateSettings'])->name('leaves.settings.update');
 Route::get('/settings/master', [MasterSettingController::class, 'edit'])->name('settings.master.edit');
@@ -130,3 +143,4 @@ Route::prefix('timesheets')->name('timesheets.')->group(function (): void {
 
     Route::get('/projects/tasks/{task}', [ProjectTaskController::class, 'show'])->name('projects.tasks.show');
 });
+

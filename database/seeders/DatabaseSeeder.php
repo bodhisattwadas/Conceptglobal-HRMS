@@ -21,5 +21,7 @@ class DatabaseSeeder extends Seeder
                 'access_level' => 'super_admin',
             ]
         );
+
+        $this->call(StandardLeaveTypeSeeder::class);
     }
 }

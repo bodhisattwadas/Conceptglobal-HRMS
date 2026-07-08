@@ -6,8 +6,9 @@
         <a href="{{ route('loans.index') }}" class="odoo-module-title">Loans</a>
         <a href="{{ route('loans.index') }}" @class(['active' => request()->routeIs('loans.index')])>All Loans</a>
         <a href="{{ route('loans.create') }}" @class(['active' => request()->routeIs('loans.create')])>Request Loan</a>
-        <a href="#">Reporting</a>
-        <a href="#">Configuration</a>
+        <a href="{{ route('loans.repayments.index') }}" @class(['active' => request()->routeIs('loans.repayments.*')])>Repayments</a>
+        <a href="{{ route('loans.reporting') }}" @class(['active' => request()->routeIs('loans.reporting')])>Reporting</a>
+        <a href="{{ route('loans.configuration.edit') }}" @class(['active' => request()->routeIs('loans.configuration.*')])>Configuration</a>
     </div>
 </nav>
 
@@ -60,3 +61,5 @@
         </style>
     @endpush
 @endonce
+
+

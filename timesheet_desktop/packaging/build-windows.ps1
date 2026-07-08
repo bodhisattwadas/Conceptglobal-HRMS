@@ -11,7 +11,7 @@ try {
     python -m PyInstaller packaging/pyinstaller.spec --clean --noconfirm
 
     if ($SkipInstaller) {
-        Write-Host "PyInstaller build complete: dist\TimesheetDesktop"
+        Write-Host "PyInstaller build complete: dist\TimesheetDesktop.exe"
         exit 0
     }
 
@@ -35,3 +35,4 @@ try {
 } finally {
     Pop-Location
 }
+

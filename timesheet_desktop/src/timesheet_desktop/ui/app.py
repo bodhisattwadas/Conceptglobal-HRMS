@@ -10,7 +10,7 @@ from tkinter import messagebox, ttk
 import uuid
 
 from ..api_client import ApiError, LaravelTimesheetApi
-from ..config import APP_NAME, database_path
+from ..config import APP_NAME, DEFAULT_API_BASE_URL, database_path
 from ..database import connect
 from ..services import CurrentUser, LookupService, TimesheetService
 
@@ -57,7 +57,7 @@ class TimesheetDesktopApp:
         self.root.title(APP_NAME)
         self.root.geometry("1140x760")
         self.root.minsize(980, 650)
-        self.api = LaravelTimesheetApi("http://127.0.0.1:8000")
+        self.api = LaravelTimesheetApi(DEFAULT_API_BASE_URL)
         self.remote_user: dict | None = None
         self.remote_projects: list[dict] = []
         self.remote_timesheets: list[dict] = []
@@ -143,7 +143,7 @@ class TimesheetDesktopApp:
         ttk.Label(panel, text="Timesheet Tracker", style="SurfaceTitle.TLabel").pack(anchor="w")
         ttk.Label(panel, text="Login with your Laravel employee account", style="Section.TLabel").pack(anchor="w", pady=(4, 20))
 
-        api_url_var = tk.StringVar(value=self.api.base_url)
+        api_url_var = tk.StringVar(value=DEFAULT_API_BASE_URL)
         email_var = tk.StringVar()
         password_var = tk.StringVar()
 
@@ -225,7 +225,7 @@ class TimesheetDesktopApp:
         toolbar = ttk.Frame(self.all_frame, padding=16, style="Surface.TFrame")
         toolbar.pack(fill="x", pady=(0, 12))
         ttk.Label(toolbar, text="All Timesheets", style="SurfaceTitle.TLabel").pack(side="left")
-        self.refresh_button = ttk.Button(toolbar, text="⟳ Refresh", style="Refresh.TButton", command=self._refresh_remote_timesheets)
+        self.refresh_button = ttk.Button(toolbar, text="??? Refresh", style="Refresh.TButton", command=self._refresh_remote_timesheets)
         self.refresh_button.pack(side="right")
         self._metric(toolbar, "Entries", str(len(rows))).pack(side="right", padx=(0, 16))
         self._metric(toolbar, "Billable", str(billable_count)).pack(side="right", padx=(0, 10))
@@ -682,13 +682,13 @@ class TimesheetDesktopApp:
 
     def _refresh_remote_timesheets(self) -> None:
         if hasattr(self, "refresh_button"):
-            self.refresh_button.configure(text="↻ Syncing...", state="disabled")
+            self.refresh_button.configure(text="??? Syncing...", state="disabled")
             self.root.update_idletasks()
         try:
             self.remote_timesheets = self.api.timesheets()
         except ApiError as exc:
             if hasattr(self, "refresh_button"):
-                self.refresh_button.configure(text="⟳ Refresh", state="normal")
+                self.refresh_button.configure(text="??? Refresh", state="normal")
             messagebox.showerror("Refresh failed", str(exc))
             return
         self._build_all_timesheets()
@@ -1021,3 +1021,4 @@ class TimesheetDesktopApp:
     def _clear_action_logs(self) -> None:
         for item in self.action_tree.get_children():
             self.action_tree.delete(item)
+

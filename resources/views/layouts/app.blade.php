@@ -174,7 +174,7 @@
                     <i class="bi bi-person-workspace"></i>
                     HR Administration
                 </a>
-                <a href="{{ route('leaves.types') }}" @class(['active' => request()->routeIs('leaves.*')])>
+                <a href="{{ route('leaves.requests') }}" @class(['active' => request()->routeIs('leaves.*')])>
                     <i class="bi bi-briefcase"></i>
                     Leave
                 </a>
@@ -240,3 +240,4 @@
 @stack('scripts')
 </body>
 </html>
+

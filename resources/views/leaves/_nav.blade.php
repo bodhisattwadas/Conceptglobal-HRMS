@@ -3,11 +3,9 @@
             @php($mitchellLeaveId = \App\Models\LeaveRequest::whereHas('employee', fn ($query) => $query->where('first_name', 'Mitchell')->where('last_name', 'Admin'))->first()?->id)
             <a href="{{ route('leaves.requests') }}" class="v15-title"><i class="bi bi-grid-3x3-gap-fill"></i> {{ $appTitle ?? 'Leaves' }}</a>
             <a href="{{ $mitchellLeaveId ? route('leaves.requests.show', $mitchellLeaveId) : route('leaves.requests') }}">My Time Off</a>
-            <a href="{{ route('leaves.types') }}">Overview</a>
-            <a href="{{ route('leaves.requests') }}">Approvals</a>
-            <a href="#">Reporting</a>
+            <a href="{{ route('leaves.approvals') }}">Approvals</a>
+            <a href="{{ route('leaves.reporting') }}">Reporting</a>
             <a href="{{ route('leaves.settings') }}">Configuration</a>
-            <a href="#">Flight Tickets</a>
         </div>
 </nav>
 
@@ -184,3 +182,6 @@
         </style>
     @endpush
 @endonce
+
+
+

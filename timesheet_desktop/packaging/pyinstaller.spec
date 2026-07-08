@@ -1,5 +1,5 @@
 # Run from the timesheet_desktop directory:
-# pyinstaller packaging/pyinstaller.spec --clean --noconfirm
+# python -m PyInstaller packaging/pyinstaller.spec --clean --noconfirm
 
 from pathlib import Path
 
@@ -25,23 +25,16 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
+    a.binaries,
+    a.datas,
     [],
-    exclude_binaries=True,
     name="TimesheetDesktop",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=False,
-)
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=True,
     upx_exclude=[],
-    name="TimesheetDesktop",
+    runtime_tmpdir=None,
+    console=False,
+    disable_windowed_traceback=False,
 )
-
-

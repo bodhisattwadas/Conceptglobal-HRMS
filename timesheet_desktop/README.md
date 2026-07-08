@@ -18,7 +18,7 @@ python -m timesheet_desktop
 The app starts with a Laravel login screen and syncs timesheets through:
 
 ```text
-http://127.0.0.1:8000/api/desktop
+https://hrms.consolinfotech.com/api/desktop
 ```
 
 Run the Laravel app and make sure migrations are applied before logging in:
@@ -32,7 +32,7 @@ php artisan serve
 Test login credentials:
 
 ```text
-Laravel URL: http://127.0.0.1:8000
+Laravel URL: https://hrms.consolinfotech.com/
 Email: admin@horilla.test
 Password: password
 ```
@@ -72,5 +72,7 @@ cd timesheet_desktop
 python -m PyInstaller packaging\pyinstaller.spec --clean --noconfirm
 ```
 
-The PyInstaller app folder is written to `dist\TimesheetDesktop`.
+The PyInstaller single-file app is written to `dist\TimesheetDesktop.exe`.
 The installer output is written to `dist\installer\TimesheetDesktop-Setup.exe`.
+
+

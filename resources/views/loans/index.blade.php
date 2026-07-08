@@ -15,13 +15,14 @@
             <a href="{{ route('loans.index', ['status' => 'approved']) }}" class="{{ $status === 'approved' ? 'active' : '' }}">Approved</a>
             <a href="{{ route('loans.index', ['status' => 'refused']) }}" class="{{ $status === 'refused' ? 'active' : '' }}">Refused</a>
             <a href="{{ route('loans.index', ['status' => 'cancelled']) }}" class="{{ $status === 'cancelled' ? 'active' : '' }}">Cancelled</a>
+            <a href="{{ route('loans.index', ['status' => 'paid']) }}" class="{{ $status === 'paid' ? 'active' : '' }}">Paid</a>
         </div>
     </div>
     <form id="loan-bulk-delete-form" method="post" action="{{ route('loans.bulk-delete') }}">
         @csrf
     </form>
     <table class="loan-table">
-        <thead><tr><th>Loan #</th><th>Employee</th><th>Department</th><th>Amount</th><th>Currency</th><th>Status</th><th>Date</th></tr></thead>
+        <thead><tr><th>Loan #</th><th>Employee</th><th>Department</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Currency</th><th>Status</th><th>Date</th></tr></thead>
         <tbody>
         @forelse($loans as $loan)
             <tr>
@@ -29,6 +30,8 @@
                 <td>{{ $loan->employee?->full_name }}</td>
                 <td>{{ $loan->department?->name }}</td>
                 <td class="amount">Rs. {{ number_format((float)$loan->loan_amount, 2) }}</td>
+                <td class="amount">Rs. {{ number_format((float)$loan->total_paid_amount, 2) }}</td>
+                <td class="amount">Rs. {{ number_format((float)$loan->balance_amount, 2) }}</td>
                 <td>{{ $loan->currency_code }}</td>
                 <td>
                     <span class="loan-status-badge {{ $loan->status }}">{{ ucfirst($loan->status) }}</span>
@@ -36,7 +39,7 @@
                 <td>{{ $loan->request_date?->format('d/m/Y') }}</td>
             </tr>
         @empty
-            <tr><td colspan="7" class="text-center py-4">No loans found.</td></tr>
+            <tr><td colspan="9" class="text-center py-4">No loans found.</td></tr>
         @endforelse
         </tbody>
     </table>
@@ -67,7 +70,11 @@
     .loan-status-badge.draft { background: #7e57a3; }
     .loan-status-badge.submitted { background: #2563eb; }
     .loan-status-badge.approved { background: #16a34a; }
+    .loan-status-badge.paid { background: #15803d; }
     .loan-status-badge.refused { background: #dc2626; }
     .loan-status-badge.cancelled { background: #6b7280; }
 </style>
 @endpush
+
+
+

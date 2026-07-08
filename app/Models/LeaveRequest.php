@@ -8,7 +8,25 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['employee_id', 'leave_type_id', 'company_id', 'from_date', 'to_date', 'duration_days', 'duration_hours', 'remaining_legal_leaves', 'description', 'status'])]
+#[Fillable([
+    'employee_id',
+    'leave_type_id',
+    'company_id',
+    'from_date',
+    'to_date',
+    'duration_days',
+    'duration_hours',
+    'remaining_legal_leaves',
+    'description',
+    'status',
+    'requested_at',
+    'approved_at',
+    'approved_by',
+    'approved_ip',
+    'refused_at',
+    'refused_by',
+    'refused_ip',
+])]
 class LeaveRequest extends Model
 {
     use HasFactory;
@@ -21,6 +39,9 @@ class LeaveRequest extends Model
             'duration_days' => 'decimal:2',
             'duration_hours' => 'decimal:2',
             'remaining_legal_leaves' => 'decimal:2',
+            'requested_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'refused_at' => 'datetime',
         ];
     }
 

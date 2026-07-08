@@ -23,8 +23,8 @@
                             @endforeach
                         </select>
                         <label>Department</label><span class="muted" id="employee-department">Auto from employee</span>
-                        <label>Loan Amount</label><input name="loan_amount" type="number" step="0.01" value="{{ old('loan_amount', $loan?->loan_amount ?? '6000.00') }}" required>
-                        <label>No Of Installments</label><input name="number_of_installments" type="number" min="1" value="{{ old('number_of_installments', $loan?->number_of_installments ?? '3') }}" required>
+                        <label>Loan Amount</label><input name="loan_amount" type="number" step="0.01" value="{{ old('loan_amount', $loan?->loan_amount ?? $loanSettings->default_loan_amount) }}" min="{{ $loanSettings->minimum_loan_amount }}" @if($loanSettings->maximum_loan_amount) max="{{ $loanSettings->maximum_loan_amount }}" @endif required>
+                        <label>No Of Installments</label><input name="number_of_installments" type="number" min="1" value="{{ old('number_of_installments', $loan?->number_of_installments ?? $loanSettings->default_installments) }}" required>
                         <label>Company</label>
                         <select name="company_id">
                             @foreach($companies as $company)
@@ -36,7 +36,7 @@
                         <label>Date</label><input name="request_date" type="date" value="{{ old('request_date', optional($loan?->request_date)->toDateString() ?? now()->toDateString()) }}" required>
                         <label>Job Position</label><span class="muted" id="employee-job-position">Auto from employee</span>
                         <label>Payment Start Date</label><input name="payment_start_date" type="date" value="{{ old('payment_start_date', optional($loan?->payment_start_date)->toDateString() ?? now()->toDateString()) }}" required>
-                        <label>Currency</label><input name="currency_code" value="INR" readonly>
+                        <label>Currency</label><input name="currency_code" value="{{ $defaultCurrencyCode }}" readonly>
                     </div>
                 </div>
                 <div class="loan-tab">Installments</div>
@@ -56,9 +56,9 @@
                     </tbody>
                 </table>
                 <div class="loan-totals">
-                    <div>Total Amount: <b id="total-amount">₹ 0.00</b></div>
-                    <div>Total Paid Amount: <b id="total-paid-amount">₹ 0.00</b></div>
-                    <div>Balance Amount: <b id="balance-amount">₹ 0.00</b></div>
+                    <div>Total Amount: <b id="total-amount">Rs. 0.00</b></div>
+                    <div>Total Paid Amount: <b id="total-paid-amount">Rs. 0.00</b></div>
+                    <div>Balance Amount: <b id="balance-amount">Rs. 0.00</b></div>
                 </div>
                 <div class="loan-notes-wrap">
                     <label class="loan-notes-label">Notes (Optional)</label>
@@ -134,7 +134,7 @@
     const balanceAmountEl = document.getElementById('balance-amount');
 
     function formatINR(amount) {
-        return `₹ ${Number(amount).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+        return `Rs. ${Number(amount).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
     }
 
     function setEmployeeDetails() {
@@ -259,3 +259,5 @@
     }
 </script>
 @endpush
+
+

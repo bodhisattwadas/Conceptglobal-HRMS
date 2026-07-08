@@ -5,11 +5,17 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable(['name', 'approval', 'color', 'is_paid', 'default_days'])]
 class LeaveType extends Model
 {
     use HasFactory;
+
+    public function leaveRequests(): HasMany
+    {
+        return $this->hasMany(LeaveRequest::class);
+    }
 
     protected function casts(): array
     {
@@ -19,3 +25,4 @@ class LeaveType extends Model
         ];
     }
 }
+
