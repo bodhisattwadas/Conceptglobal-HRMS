@@ -62,6 +62,7 @@ Route::get('/loans/create', [LoanController::class, 'create'])->name('loans.crea
 Route::post('/loans', [LoanController::class, 'store'])->name('loans.store');
 Route::get('/loans/{loan}/edit', [LoanController::class, 'edit'])->name('loans.edit');
 Route::put('/loans/{loan}', [LoanController::class, 'update'])->name('loans.update');
+Route::get('/loans/{loan}/report/pdf', [LoanController::class, 'downloadLoanReportPdf'])->name('loans.report.pdf');
 Route::get('/loans/{loan}', [LoanController::class, 'show'])->name('loans.show');
 Route::post('/loans/{loan}/compute-installments', [LoanController::class, 'computeInstallments'])->name('loans.compute-installments');
 Route::post('/loan-installments/{installment}/repayments', [LoanController::class, 'storeRepayment'])->name('loans.installments.repayments.store');

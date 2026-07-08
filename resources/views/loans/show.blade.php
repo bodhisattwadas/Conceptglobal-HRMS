@@ -6,22 +6,22 @@
     <div class="loan-actions">
         <div>
             @if(! $loan->installments->contains(fn ($installment) => (float) $installment->paid_amount > 0))
-                <a href="{{ route('loans.edit', $loan) }}" class="odoo-secondary">Edit</a>
+                <a href="{{ route('loans.edit', $loan) }}" class="odoo-secondary action-edit">Edit</a>
             @endif
             <a href="{{ route('loans.create') }}" class="odoo-secondary">Create</a>
             <a href="{{ route('loans.repayments.index') }}" class="odoo-secondary">Repayments</a>
+            <a href="{{ route('loans.report.pdf', $loan) }}" class="odoo-secondary action-pdf"><i class="bi bi-file-earmark-pdf"></i> Download Report</a>
         </div>
-        <button class="odoo-secondary"><i class="bi bi-gear-fill"></i> Action</button>
         <div class="text-end">{{ $loan->id }} / {{ \App\Models\EmployeeLoan::count() }}</div>
     </div>
 
     <div class="loan-toolbar">
         <div class="d-flex gap-1">
             @if(! $loan->installments->contains(fn ($installment) => (float) $installment->paid_amount > 0))
-                <form method="post" action="{{ route('loans.compute-installments', $loan) }}">@csrf <button class="odoo-primary">Compute Installment</button></form>
+                <form method="post" action="{{ route('loans.compute-installments', $loan) }}">@csrf <button class="odoo-primary action-compute">Compute Installment</button></form>
             @endif
             @if($loan->status === 'draft')
-                <form method="post" action="{{ route('loans.submit', $loan) }}">@csrf <button class="odoo-primary">Submit</button></form>
+                <form method="post" action="{{ route('loans.submit', $loan) }}">@csrf <button class="odoo-primary action-submit">Submit</button></form>
                 <form method="post" action="{{ route('loans.cancel', $loan) }}">@csrf <button class="odoo-secondary">Cancel</button></form>
             @elseif($loan->status === 'submitted')
                 <form method="post" action="{{ route('loans.approve', $loan) }}" class="d-flex gap-1">
@@ -29,9 +29,9 @@
                     <input name="treasury_account" value="{{ $loanSettings->treasury_account ?: 'Treasury Account' }}" hidden>
                     <input name="loan_account" value="{{ $loanSettings->loan_account ?: 'Loan Account' }}" hidden>
                     <input name="journal" value="{{ $loanSettings->journal ?: 'Loan Journal' }}" hidden>
-                    <button class="odoo-primary">Approve</button>
+                    <button class="odoo-primary action-approve">Approve</button>
                 </form>
-                <form method="post" action="{{ route('loans.refuse', $loan) }}">@csrf <input name="refusal_reason" value="Refused" hidden><button class="odoo-secondary">Refuse</button></form>
+                <form method="post" action="{{ route('loans.refuse', $loan) }}">@csrf <input name="refusal_reason" value="Refused" hidden><button class="odoo-secondary action-refuse">Refuse</button></form>
             @endif
         </div>
         <div class="loan-status-badge {{ $loan->status }}">{{ ucfirst($loan->status) }}</div>
@@ -102,7 +102,7 @@
                                             <option value="other" @selected($loanSettings->default_payment_method === 'other')>Other</option>
                                         </select>
                                         <input name="payment_reference" placeholder="Reference" aria-label="Payment reference">
-                                        <button class="odoo-primary">Pay</button>
+                                        <button class="odoo-primary action-pay">Pay</button>
                                     </form>
                                 @elseif($ins->status === 'paid')
                                     <span class="muted">Paid {{ $ins->paid_date?->format('d/m/Y') }}</span>
@@ -183,6 +183,11 @@
         .repayment-form input, .repayment-form select { border: 1px solid #cfd4dc; height: 30px; padding: 4px 6px; width: 100%; }
         .odoo-primary { background: #7e57a3; border: 1px solid #7e57a3; color: #fff; padding: 7px 11px; text-decoration: none; }
         .odoo-secondary { background: #fff; border: 1px solid #d8dde6; color: #111827; padding: 7px 11px; text-decoration: none; }
+        .action-edit, .action-submit { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+        .action-compute { background: #7e57a3; border-color: #7e57a3; color: #fff; }
+        .action-approve, .action-pay { background: #16a34a; border-color: #16a34a; color: #fff; }
+        .action-refuse, .action-pdf { background: #b42318; border-color: #b42318; color: #fff; }
+        .action-pdf:hover, .action-refuse:hover, .action-approve:hover, .action-pay:hover { color: #fff; filter: brightness(.95); }
         .loan-audit { margin-top: 16px; }
         .loan-audit h4 { color: #344054; font-size: 16px; margin-bottom: 6px; }
         .loan-audit ul { margin: 0; padding-left: 18px; }

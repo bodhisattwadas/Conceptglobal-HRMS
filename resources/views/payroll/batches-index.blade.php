@@ -5,7 +5,6 @@
     <div class="loan-title">Payslip Batches</div>
     <div class="px-3 pb-2 d-flex gap-2">
         <a href="{{ route('payroll.batches.create') }}" class="btn btn-oh">Create</a>
-        <button class="btn btn-oh-light" type="button">Action</button>
     </div>
     <table class="loan-table">
         <thead><tr><th>Batch</th><th>Period</th><th>Payslips</th><th>Status</th><th>Open</th></tr></thead>
@@ -23,3 +22,4 @@
     </table>
     <div class="p-3">{{ $batches->links() }}</div>
 @endsection
+

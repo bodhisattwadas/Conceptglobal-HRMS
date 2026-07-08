@@ -12,7 +12,6 @@
             <button class="btn btn-oh">Edit</button>
             <button class="btn btn-oh-light">Create</button>
         </div>
-        <button class="btn btn-oh-light"><i class="bi bi-gear-fill"></i> Action</button>
         <div></div>
     </div>
     <div class="px-3 py-1 bg-white border-bottom">
@@ -44,3 +43,4 @@
         .content > section { padding-bottom: 0 !important; }
     </style>
 @endpush
+

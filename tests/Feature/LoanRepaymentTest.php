@@ -129,5 +129,49 @@ class LoanRepaymentTest extends TestCase
         $response->assertOk();
         $this->assertStringContainsString('application/pdf', $response->headers->get('content-type'));
         $this->assertStringContainsString('loan-report-', $response->headers->get('content-disposition'));
-    }}
+    }
+    public function test_individual_loan_report_pdf_can_be_downloaded(): void
+    {
+        $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
+
+        $employee = Employee::create([
+            'first_name' => 'Individual',
+            'last_name' => 'Loan',
+            'email' => 'individual-loan@example.test',
+            'is_active' => true,
+        ]);
+
+        $loan = EmployeeLoan::create([
+            'loan_number' => 'LO/IND',
+            'employee_id' => $employee->id,
+            'request_date' => '2026-07-08',
+            'loan_amount' => 900,
+            'number_of_installments' => 3,
+            'payment_start_date' => '2026-08-01',
+            'currency_code' => 'INR',
+            'status' => 'approved',
+            'total_amount' => 900,
+            'total_paid_amount' => 300,
+            'balance_amount' => 600,
+        ]);
+
+        $loan->installments()->create([
+            'installment_no' => 1,
+            'payment_date' => '2026-08-01',
+            'amount' => 300,
+            'paid_amount' => 300,
+            'remaining_amount' => 0,
+            'status' => 'paid',
+            'paid_date' => '2026-08-05',
+            'payment_method' => 'salary_deduction',
+            'payment_reference' => 'PAY-001',
+        ]);
+
+        $response = $this->get(route('loans.report.pdf', $loan));
+
+        $response->assertOk();
+        $this->assertStringContainsString('application/pdf', $response->headers->get('content-type'));
+        $this->assertStringContainsString('loan-report-LO-IND.pdf', $response->headers->get('content-disposition'));
+    }
+}
 

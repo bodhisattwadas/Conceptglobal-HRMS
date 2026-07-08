@@ -12,7 +12,6 @@
             <a href="{{ route('leaves.requests.create') }}" class="btn btn-oh-light">Create</a>
             <a href="{{ route('leaves.requests') }}" class="btn btn-oh-light">Approvals</a>
         </div>
-        <button class="btn btn-oh-light"><i class="bi bi-gear-fill"></i> Action</button>
         <div></div>
     </div>
     <div class="px-3 py-1 bg-white border-bottom d-flex justify-content-between">

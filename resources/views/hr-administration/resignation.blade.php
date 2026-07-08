@@ -5,7 +5,7 @@
     <div class="hr-admin-page">
         <div class="hr-toolbar">
             <div><h1 class="hr-title">Employee Resignation / Audrey Peterson</h1><a class="hr-primary">Edit</a> <a class="hr-secondary">Create</a></div>
-            <div class="text-center pt-4"><a class="hr-secondary"><i class="bi bi-gear-fill"></i> Action</a></div>
+            <div></div>
             <div class="hr-pager"><span>1 / 1</span><i class="bi bi-chevron-left"></i><i class="bi bi-chevron-right"></i></div>
         </div>
         <div class="d-flex justify-content-between px-2 pb-1"><div><a class="hr-primary">Confirm</a> <a class="hr-secondary">Cancel</a></div><div class="hr-stagebar m-0"><span class="hr-stage active">Draft</span><span class="hr-stage">Confirm</span></div></div>
@@ -44,3 +44,4 @@
 @push('styles')
     <style>.record-title { font-size: 22px; font-weight: 700; margin-bottom: 28px; }.section-title { border-bottom: 1px solid #eff1f4; color: #6e36a2; font-size: 11px; font-weight: 700; margin-bottom: 12px; padding-bottom: 5px; }</style>
 @endpush
+

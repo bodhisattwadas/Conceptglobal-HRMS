@@ -201,6 +201,20 @@ class LoanController extends Controller
         ]);
     }
 
+    public function downloadLoanReportPdf(EmployeeLoan $loan): Response
+    {
+        $loan->load('employee.workInformation.department', 'employee.workInformation.jobPosition', 'department', 'jobPosition', 'company', 'installments');
+        $safeLoanNumber = preg_replace('/[^A-Za-z0-9_-]+/', '-', $loan->loan_number ?: (string) $loan->id);
+        $filename = 'loan-report-'.$safeLoanNumber.'.pdf';
+
+        $pdf = Pdf::loadView('loans.loan-report-pdf', [
+            'loan' => $loan,
+            'generatedAt' => now(),
+        ])->setPaper('a4');
+
+        return $pdf->download($filename);
+    }
+
     public function update(Request $request, EmployeeLoan $loan): RedirectResponse
     {
         if ($loan->installments()->where('paid_amount', '>', 0)->exists()) {

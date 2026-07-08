@@ -12,7 +12,6 @@
             <button class="btn btn-oh">Edit</button>
             <button class="btn btn-oh-light">Create</button>
         </div>
-        <button class="btn btn-oh-light"><i class="bi bi-gear-fill"></i> Action</button>
         <div></div>
     </div>
     <div class="px-3 py-1 bg-white border-bottom d-flex justify-content-between">
@@ -58,7 +57,7 @@
             <div class="text-center my-3 fw-semibold">Today</div>
             <div class="oh-message">
                 <strong>Mitchell Admin</strong> <span class="text-secondary">- now</span>
-                <div class="ms-4 mt-1">State: Draft → {{ ucfirst($regularization->status) }}</div>
+                <div class="ms-4 mt-1">State: Draft - {{ ucfirst($regularization->status) }}</div>
             </div>
             <div class="oh-message">
                 <strong>OdooBot</strong> <span class="text-secondary">- 4 hours ago</span>
@@ -77,3 +76,4 @@
         .content > section { padding-bottom: 0 !important; }
     </style>
 @endpush
+

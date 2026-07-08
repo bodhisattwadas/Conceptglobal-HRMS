@@ -77,7 +77,8 @@
 <style>
     .loan-title-row { align-items: center; display: flex; justify-content: space-between; padding: 18px 24px 8px; }
     .loan-title { color: #6e4c94; font-size: 30px; }
-    .loan-pdf-btn { white-space: nowrap; }
+    .loan-pdf-btn { background: #b42318; border-color: #b42318; color: #fff; white-space: nowrap; }
+    .loan-pdf-btn:hover { background: #912018; border-color: #912018; color: #fff; }
     .loan-report-shell { padding: 0 24px 28px; }
     .loan-metrics { display: grid; gap: 12px; grid-template-columns: repeat(6, minmax(140px, 1fr)); margin-bottom: 16px; }
     .loan-metric { background: #fff; border: 1px solid #dfe3e8; padding: 14px 16px; }
