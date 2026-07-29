@@ -377,10 +377,28 @@ class EmployeeController extends Controller
             'account_holder_name' => ['nullable', 'string', 'max:160'],
             'ifsc_code' => ['nullable', 'string', 'max:40'],
             'branch' => ['nullable', 'string', 'max:120'],
+            'father_name' => ['nullable', 'string', 'max:160'],
+            'pan_number' => ['nullable', 'string', 'max:20'],
+            'aadhaar_number' => ['nullable', 'string', 'max:20'],
+            'pf_account_number' => ['nullable', 'string', 'max:80'],
+            'uan_number' => ['nullable', 'string', 'max:30'],
+            'esi_account_number' => ['nullable', 'string', 'max:80'],
+            'resignation_date' => ['nullable', 'date'],
+            'permanent_address' => ['nullable', 'string'],
             'access_level' => ['nullable', 'in:employee,super_admin'],
             'login_password' => ['nullable', 'string', 'min:8', 'confirmed'],
         ]);
 
+        $additionalInfo = array_replace($employee?->additional_info ?? [], array_filter([
+            'father_name' => $data['father_name'] ?? null,
+            'pan_number' => $data['pan_number'] ?? null,
+            'aadhaar_number' => $data['aadhaar_number'] ?? null,
+            'pf_account_number' => $data['pf_account_number'] ?? null,
+            'uan_number' => $data['uan_number'] ?? null,
+            'esi_account_number' => $data['esi_account_number'] ?? null,
+            'resignation_date' => $data['resignation_date'] ?? null,
+            'permanent_address' => $data['permanent_address'] ?? null,
+        ], fn ($value) => $value !== null));
         return [
             'employee' => [
                 'badge_id' => $data['badge_id'] ?? null,
@@ -403,6 +421,7 @@ class EmployeeController extends Controller
                 'state' => $data['state'] ?? null,
                 'city' => $data['city'] ?? null,
                 'zip' => $data['zip'] ?? null,
+                'additional_info' => $additionalInfo,
             ],
             'work' => [
                 'company_id' => $data['company_id'] ?? null,
@@ -588,3 +607,4 @@ class EmployeeController extends Controller
         return redirect()->route('employees.index')->with('status', 'Bulk action completed.');
     }
 }
+

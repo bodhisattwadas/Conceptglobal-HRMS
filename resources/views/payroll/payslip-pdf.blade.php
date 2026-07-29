@@ -2,55 +2,110 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>Payslip</title>
+    <title>{{ $slip['period']['title'] ?? 'Payslip' }}</title>
     <style>
-        body { font-family: DejaVu Sans, sans-serif; font-size: 12px; color: #1f2937; }
-        .header { border-bottom: 2px solid #7b5aa6; padding-bottom: 8px; margin-bottom: 16px; }
-        .title { font-size: 20px; font-weight: 700; color: #2f3a56; }
-        .sub { color: #6b7280; margin-top: 4px; }
-        .grid { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        .grid td { padding: 8px 6px; vertical-align: top; }
-        .label { font-weight: 700; width: 180px; color: #111827; }
-        .value { color: #374151; }
-        .badge { display: inline-block; padding: 3px 8px; border-radius: 10px; background: #e5e7eb; font-size: 11px; }
-        .footer { margin-top: 30px; font-size: 11px; color: #6b7280; }
+        @page { margin: 9mm 8mm; }
+        body { font-family: Arial, Helvetica, sans-serif; font-size: 9px; color: #000; }
+        table { width: 100%; border-collapse: collapse; }
+        td, th { border: 1px solid #000; padding: 3px 4px; vertical-align: top; }
+        .no-border, .no-border td { border: 0; }
+        .center { text-align: center; }
+        .right { text-align: right; }
+        .bold { font-weight: 700; }
+        .logo { width: 52px; height: 32px; margin: 0 auto 2px; border: 1px solid #000; font-size: 15px; font-weight: 700; line-height: 32px; }
+        .company { font-size: 13px; font-weight: 700; }
+        .title { font-size: 12px; font-weight: 700; margin-top: 5px; }
+        .section { margin-top: 5px; }
+        .heading { font-weight: 700; text-align: center; background: #f2f2f2; }
+        .label { width: 24%; font-weight: 700; }
+        .value { width: 26%; }
+        .amount { text-align: right; white-space: nowrap; }
+        .notice { margin-top: 8px; text-align: center; font-weight: 700; }
     </style>
 </head>
 <body>
-    <div class="header">
-        <div class="title">Concept Global - Payslip</div>
-        <div class="sub">System Generated Salary Slip</div>
+    <div class="center">
+        <div class="logo">{{ $slip['company']['logo_text'] ?? 'EYO' }}</div>
+        <div class="company">{{ $slip['company']['name'] ?? '' }}</div>
+        <div>{{ $slip['company']['address'] ?? '' }}</div>
+        <div class="title">{{ $slip['period']['title'] ?? '' }}</div>
+        <div class="bold">(From {{ $slip['period']['from'] ?? '' }} To {{ $slip['period']['to'] ?? '' }})</div>
     </div>
 
-    <table class="grid">
-        <tr>
-            <td class="label">Reference</td>
-            <td class="value">{{ $payslip->reference }}</td>
-            <td class="label">Status</td>
-            <td class="value"><span class="badge">{{ strtoupper($payslip->status) }}</span></td>
-        </tr>
-        <tr>
-            <td class="label">Payslip Name</td>
-            <td class="value">{{ $payslip->name }}</td>
-            <td class="label">Currency</td>
-            <td class="value">INR</td>
-        </tr>
-        <tr>
-            <td class="label">Employee</td>
-            <td class="value">{{ $payslip->employee?->full_name }}</td>
-            <td class="label">Batch</td>
-            <td class="value">{{ $payslip->batch?->name }}</td>
-        </tr>
-        <tr>
-            <td class="label">Period</td>
-            <td class="value">{{ optional($payslip->date_from)->format('d/m/Y') }} - {{ optional($payslip->date_to)->format('d/m/Y') }}</td>
-            <td class="label">Generated At</td>
-            <td class="value">{{ now()->format('d/m/Y H:i:s') }}</td>
-        </tr>
+    <table class="section">
+        @php($left = $slip['employee']['left'] ?? [])
+        @php($right = $slip['employee']['right'] ?? [])
+        @foreach(array_keys($left) as $index => $label)
+            @php($rightLabel = array_keys($right)[$index] ?? '')
+            <tr>
+                <td class="label">{{ $label }}</td><td class="value">{{ $left[$label] }}</td>
+                <td class="label">{{ $rightLabel }}</td><td class="value">{{ $right[$rightLabel] ?? '' }}</td>
+            </tr>
+        @endforeach
     </table>
 
-    <div class="footer">
-        This is a computer-generated payroll document and does not require signature.
-    </div>
+    <table class="section">
+        @php($attendance = $slip['attendance'] ?? [])
+        @php($leftAttendance = ['Total Paid Days', 'Paid Holidays', 'LWP', 'Present Days'])
+        @php($rightAttendance = ['Weekly-Off', 'Working Days', 'Net Paid Days', 'Paid Leaves'])
+        @foreach($leftAttendance as $index => $label)
+            <tr>
+                <td class="label">{{ $label }}</td><td class="value">{{ $attendance[$label] ?? '' }}</td>
+                <td class="label">{{ $rightAttendance[$index] }}</td><td class="value">{{ $attendance[$rightAttendance[$index]] ?? '' }}</td>
+            </tr>
+        @endforeach
+    </table>
+
+    <table class="section">
+        <tr class="heading"><td colspan="7">Leave Summary</td></tr>
+        <tr class="bold center"><td>Leave Type</td><td>No. of Leaves Eligible</td><td>Carried Forward From Previous Year</td><td>No. of Leaves Availed</td><td>Previous Used</td><td>Total Availed</td><td>Closing Balance</td></tr>
+        @php($leaveTotals = ['eligible' => 0, 'carried_forward' => 0, 'availed' => 0, 'previous_used' => 0, 'total_availed' => 0, 'closing_balance' => 0])
+        @foreach(($slip['leave_rows'] ?? []) as $row)
+            @foreach($leaveTotals as $key => $value) @php($leaveTotals[$key] += (float) ($row[$key] ?? 0)) @endforeach
+            <tr class="center"><td>{{ $row['type'] ?? '' }}</td><td>{{ $row['eligible'] ?? 0 }}</td><td>{{ $row['carried_forward'] ?? 0 }}</td><td>{{ $row['availed'] ?? 0 }}</td><td>{{ $row['previous_used'] ?? 0 }}</td><td>{{ $row['total_availed'] ?? 0 }}</td><td>{{ $row['closing_balance'] ?? 0 }}</td></tr>
+        @endforeach
+        <tr class="bold center"><td>Total</td><td>{{ $leaveTotals['eligible'] }}</td><td>{{ $leaveTotals['carried_forward'] }}</td><td>{{ $leaveTotals['availed'] }}</td><td>{{ $leaveTotals['previous_used'] }}</td><td>{{ $leaveTotals['total_availed'] }}</td><td>{{ $leaveTotals['closing_balance'] }}</td></tr>
+    </table>
+
+    <table class="section">
+        <tr class="bold center"><td>Earnings</td><td>Amount Rs.</td><td>Deductions</td><td>Amount Rs.</td></tr>
+        @php($rows = max(count($slip['earnings'] ?? []), count($slip['deductions'] ?? [])))
+        @for($i = 0; $i < $rows; $i++)
+            <tr><td>{{ $slip['earnings'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['earnings'][$i]) ? number_format($slip['earnings'][$i]['amount'], 2) : '' }}</td><td>{{ $slip['deductions'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['deductions'][$i]) ? number_format($slip['deductions'][$i]['amount'], 2) : '' }}</td></tr>
+        @endfor
+        <tr class="bold"><td>Total Earnings</td><td class="amount">{{ number_format($slip['totals']['gross_earnings'] ?? 0, 2) }}</td><td>Total Deductions</td><td class="amount">{{ number_format($slip['totals']['total_deductions'] ?? 0, 2) }}</td></tr>
+        <tr class="bold"><td colspan="4">Net Pay : Rs. {{ number_format($slip['totals']['net_pay'] ?? 0, 2) }}</td></tr>
+        <tr class="bold"><td colspan="4">In Words : Rs. {{ $slip['totals']['net_pay_words'] ?? '' }}</td></tr>
+    </table>
+
+    <table class="section">
+        <tr class="heading"><td colspan="2">Employer's Contribution (CTC)</td></tr>
+        @foreach(($slip['employer_contributions'] ?? []) as $row)
+            <tr><td>{{ $row['name'] }}</td><td class="amount">{{ (float) $row['amount'] == 0.0 ? 'Nil' : number_format($row['amount'], 2) }}</td></tr>
+        @endforeach
+        <tr class="bold"><td>Total CTC : Rs. {{ number_format($slip['totals']['total_ctc'] ?? 0, 2) }}</td><td></td></tr>
+        <tr class="bold"><td colspan="2">In Words : Rs. {{ $slip['totals']['total_ctc_words'] ?? '' }}</td></tr>
+    </table>
+
+    <table class="section">
+        <tr class="heading"><td colspan="2">Miscellaneous Information</td></tr>
+        @foreach(($slip['miscellaneous'] ?? []) as $row)
+            <tr><td>{{ $row['label'] }}</td><td class="amount">{{ number_format($row['amount'], 2) }}</td></tr>
+        @endforeach
+    </table>
+
+    <table class="section">
+        <tr class="heading"><td colspan="4">{{ $slip['period']['fy_heading'] ?? '' }}</td></tr>
+        <tr class="bold center"><td>Earnings</td><td>Amount Rs.</td><td>Deductions</td><td>Amount Rs.</td></tr>
+        @php($rows = max(count($slip['ytd_earnings'] ?? []), count($slip['ytd_deductions'] ?? [])))
+        @for($i = 0; $i < $rows; $i++)
+            <tr><td>{{ $slip['ytd_earnings'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['ytd_earnings'][$i]) ? number_format($slip['ytd_earnings'][$i]['amount'], 2) : '' }}</td><td>{{ $slip['ytd_deductions'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['ytd_deductions'][$i]) ? number_format($slip['ytd_deductions'][$i]['amount'], 2) : '' }}</td></tr>
+        @endfor
+        <tr class="bold"><td>Gross Earnings</td><td class="amount">{{ number_format($slip['ytd_totals']['gross_earnings'] ?? 0, 2) }}</td><td>Gross Deductions</td><td class="amount">{{ number_format($slip['ytd_totals']['gross_deductions'] ?? 0, 2) }}</td></tr>
+        <tr class="bold"><td colspan="2">Net Pay</td><td colspan="2" class="amount">{{ number_format($slip['ytd_totals']['net_pay'] ?? 0, 2) }}</td></tr>
+        <tr class="bold"><td colspan="4">In Words : Rs. {{ $slip['ytd_totals']['net_pay_words'] ?? '' }}</td></tr>
+    </table>
+
+    <div class="notice">{{ $slip['footer'] ?? 'This is a computer generated payslip, does not require signature.' }}</div>
 </body>
 </html>

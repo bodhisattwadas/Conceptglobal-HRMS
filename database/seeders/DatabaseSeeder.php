@@ -22,6 +22,8 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
-        $this->call(StandardLeaveTypeSeeder::class);
+        ->call(StandardLeaveTypeSeeder::class);
+        ->call(PayrollDemoSeeder::class);
     }
 }
+

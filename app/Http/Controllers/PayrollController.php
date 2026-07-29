@@ -10,6 +10,7 @@ use App\Models\PayrollPayslip;
 use App\Models\PayrollSetting;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
+use App\Services\Payroll\PayslipSnapshotService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -140,15 +141,15 @@ class PayrollController extends Controller
         return redirect()->route('payroll.batches.show', $batch)->with('status', 'Payslip batch created.');
     }
 
-    public function computeBatch(PayrollPayslipBatch $batch): RedirectResponse
+    public function computeBatch(PayrollPayslipBatch $batch, PayslipSnapshotService $snapshots): RedirectResponse
     {
         if ($batch->state === 'closed') {
             return back()->with('status', 'Closed batch cannot be computed.');
         }
 
-        $employees = Employee::orderBy('first_name')->get();
+        $employees = Employee::with('workInformation.jobPosition', 'bankDetail')->orderBy('first_name')->get();
         foreach ($employees as $employee) {
-            PayrollPayslip::firstOrCreate(
+            $slip = PayrollPayslip::firstOrCreate(
                 [
                     'payroll_payslip_batch_id' => $batch->id,
                     'employee_id' => $employee->id,
@@ -161,6 +162,8 @@ class PayrollController extends Controller
                     'status' => 'computed',
                 ]
             );
+
+            $snapshots->persist($slip->setRelation('employee', $employee));
         }
 
         $batch->payslips()->where('status', 'draft')->update(['status' => 'computed']);
@@ -196,13 +199,18 @@ class PayrollController extends Controller
         ]);
     }
 
-    public function downloadPayslip(PayrollPayslip $payslip): Response
+    public function downloadPayslip(PayrollPayslip $payslip, PayslipSnapshotService $snapshots): Response
     {
-        $payslip->load('employee', 'batch');
+        $payslip->load('employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail', 'batch');
+        if (! $payslip->calculation_snapshot) {
+            $snapshots->persist($payslip);
+            $payslip->refresh()->load('employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail', 'batch');
+        }
         $filename = ($payslip->reference ?: 'payslip').'.pdf';
 
         $pdf = Pdf::loadView('payroll.payslip-pdf', [
             'payslip' => $payslip,
+            'slip' => $payslip->calculation_snapshot,
         ])->setPaper('a4');
 
         return $pdf->download($filename);
@@ -246,19 +254,43 @@ class PayrollController extends Controller
     private function validateRule(Request $request, ?PayrollSalaryRule $rule = null): array
     {
         $id = $rule?->id ?? 'NULL';
-        return $request->validate([
+        $data = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'code' => ['nullable', 'string', 'max:40', "unique:payroll_salary_rules,code,{$id}"],
             'sequence' => ['required', 'integer', 'min:1'],
             'active' => ['nullable'],
             'appears_on_payslip' => ['nullable'],
+            'show_in_ytd' => ['nullable'],
+            'show_in_ctc' => ['nullable'],
             'condition_based_on' => ['nullable', 'string', 'max:100'],
-            'amount_type' => ['nullable', 'string', 'max:100'],
+            'component_type' => ['required', 'in:earning,deduction,employer_contribution,information'],
+            'calculation_type' => ['required', 'in:fixed,percentage,manual'],
+            'fixed_amount' => ['nullable', 'numeric', 'min:0'],
+            'percentage' => ['nullable', 'numeric', 'min:0'],
+            'base_rule_code' => ['nullable', 'string', 'max:40'],
             'python_code' => ['nullable', 'string'],
             'contribution_register' => ['nullable', 'string', 'max:120'],
-        ]) + [
-            'active' => $request->boolean('active', true),
-            'appears_on_payslip' => $request->boolean('appears_on_payslip', true),
-        ];
+        ]);
+
+        return array_merge($data, [
+            'amount_type' => match ($data['calculation_type']) {
+                'percentage' => 'Percentage',
+                'manual' => 'Manual / Employee Override',
+                default => 'Fixed Amount',
+            },
+            'fixed_amount' => $data['fixed_amount'] ?? 0,
+            'percentage' => $data['percentage'] ?? 0,
+            'base_rule_code' => ! empty($data['base_rule_code']) ? strtoupper($data['base_rule_code']) : null,
+            'active' => $request->boolean('active'),
+            'appears_on_payslip' => $request->boolean('appears_on_payslip'),
+            'show_in_ytd' => $request->boolean('show_in_ytd'),
+            'show_in_ctc' => $request->boolean('show_in_ctc'),
+        ]);
     }
 }
+
+
+
+
+
+

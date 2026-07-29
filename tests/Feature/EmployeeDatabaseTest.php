@@ -184,4 +184,42 @@ class EmployeeDatabaseTest extends TestCase
         Storage::disk('public')->assertExists($employee->related_document_paths[0]['path']);
         Storage::disk('public')->assertExists($employee->related_document_paths[1]['path']);
     }
+    public function test_employee_payroll_details_can_be_updated(): void
+    {
+        $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
+
+        $employee = Employee::create([
+            'first_name' => 'Payroll',
+            'last_name' => 'Details',
+            'email' => 'payroll-details@example.test',
+            'additional_info' => ['payroll_attendance' => ['Total Paid Days' => 28]],
+        ]);
+
+        $this->put(route('employees.update', $employee), [
+            'first_name' => 'Payroll',
+            'last_name' => 'Details',
+            'email' => 'payroll-details@example.test',
+            'father_name' => 'Demo Father',
+            'pan_number' => 'ABCDE1234F',
+            'aadhaar_number' => '123412341234',
+            'pf_account_number' => 'WB/KOL/12345/0001',
+            'uan_number' => '100200300400',
+            'esi_account_number' => 'ESI12345',
+            'resignation_date' => '2026-02-28',
+            'permanent_address' => 'Permanent payslip address',
+        ])->assertRedirect(route('employees.index'));
+
+        $info = $employee->fresh()->additional_info;
+
+        $this->assertSame('Demo Father', $info['father_name']);
+        $this->assertSame('ABCDE1234F', $info['pan_number']);
+        $this->assertSame('123412341234', $info['aadhaar_number']);
+        $this->assertSame('WB/KOL/12345/0001', $info['pf_account_number']);
+        $this->assertSame('100200300400', $info['uan_number']);
+        $this->assertSame('ESI12345', $info['esi_account_number']);
+        $this->assertSame('2026-02-28', $info['resignation_date']);
+        $this->assertSame('Permanent payslip address', $info['permanent_address']);
+        $this->assertSame(['Total Paid Days' => 28], $info['payroll_attendance']);
+    }
 }
+

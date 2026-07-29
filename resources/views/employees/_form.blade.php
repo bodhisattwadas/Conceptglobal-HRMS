@@ -3,6 +3,7 @@
     $employee = $employee ?? null;
     $work = $employee?->workInformation;
     $bank = $employee?->bankDetail;
+    $payrollInfo = $employee?->additional_info ?? [];
     $showExtendedWorkFields = $showExtendedWorkFields ?? true;
     $documentTypes = $documentTypes ?? [];
     $relatedDocs = collect($employee?->related_document_paths ?? [])->map(function ($doc) {
@@ -89,6 +90,9 @@
     </li>
     <li class="nav-item" role="presentation">
         <button class="nav-link" data-bs-toggle="tab" data-bs-target="#bank-info" type="button">Bank</button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" data-bs-toggle="tab" data-bs-target="#payroll-info" type="button">Payroll Details</button>
     </li>
 </ul>
 
@@ -395,6 +399,43 @@
             </div>
         </div>
     </div>
+    <div class="tab-pane fade" id="payroll-info">
+        <div class="row g-3">
+            <div class="col-md-4">
+                <label class="form-label">Father's Name</label>
+                <input name="father_name" value="{{ old('father_name', $payrollInfo['father_name'] ?? '') }}" class="form-control">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">PAN</label>
+                <input name="pan_number" value="{{ old('pan_number', $payrollInfo['pan_number'] ?? '') }}" class="form-control" maxlength="20">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">Aadhaar No.</label>
+                <input name="aadhaar_number" value="{{ old('aadhaar_number', $payrollInfo['aadhaar_number'] ?? '') }}" class="form-control" maxlength="20">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">PF A/c No</label>
+                <input name="pf_account_number" value="{{ old('pf_account_number', $payrollInfo['pf_account_number'] ?? '') }}" class="form-control">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">UAN</label>
+                <input name="uan_number" value="{{ old('uan_number', $payrollInfo['uan_number'] ?? '') }}" class="form-control" maxlength="30">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">ESI A/c No</label>
+                <input name="esi_account_number" value="{{ old('esi_account_number', $payrollInfo['esi_account_number'] ?? '') }}" class="form-control">
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">Resignation Date</label>
+                <input name="resignation_date" type="date" value="{{ old('resignation_date', $payrollInfo['resignation_date'] ?? '') }}" class="form-control">
+            </div>
+            <div class="col-12">
+                <label class="form-label">Permanent Address for Payslip</label>
+                <textarea name="permanent_address" class="form-control" rows="2">{{ old('permanent_address', $payrollInfo['permanent_address'] ?? ($employee->address ?? '')) }}</textarea>
+                <div class="form-text">This address is printed in the payslip employee details block.</div>
+            </div>
+        </div>
+    </div>
 </div>
 
 <div class="mt-4 d-flex gap-2">
@@ -466,3 +507,4 @@
         });
     </script>
 @endpush
+
