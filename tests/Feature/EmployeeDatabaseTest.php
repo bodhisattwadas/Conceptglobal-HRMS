@@ -6,6 +6,7 @@ use App\Models\Company;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\JobPosition;
+use App\Models\PayrollSalaryStructure;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -207,6 +208,8 @@ class EmployeeDatabaseTest extends TestCase
             'esi_account_number' => 'ESI12345',
             'resignation_date' => '2026-02-28',
             'permanent_address' => 'Permanent payslip address',
+            'employee_category' => 'Consultant',
+            'salary_structure_reference' => 'DEMO-STD',
         ])->assertRedirect(route('employees.index'));
 
         $info = $employee->fresh()->additional_info;
@@ -219,7 +222,10 @@ class EmployeeDatabaseTest extends TestCase
         $this->assertSame('ESI12345', $info['esi_account_number']);
         $this->assertSame('2026-02-28', $info['resignation_date']);
         $this->assertSame('Permanent payslip address', $info['permanent_address']);
+        $this->assertSame('Consultant', $info['employee_category']);
+        $this->assertSame('DEMO-STD', $info['salary_structure_reference']);
         $this->assertSame(['Total Paid Days' => 28], $info['payroll_attendance']);
     }
 }
+
 

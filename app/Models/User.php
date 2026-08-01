@@ -16,6 +16,7 @@ use Illuminate\Notifications\Notifiable;
     'email',
     'password',
     'access_level',
+    'module_permissions',
     'desktop_api_token_hash',
     'desktop_api_token_last_used_at',
     'desktop_last_login_machine_ip',
@@ -37,6 +38,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'module_permissions' => 'array',
             'desktop_api_token_last_used_at' => 'datetime',
         ];
     }
@@ -51,8 +53,30 @@ class User extends Authenticatable
         return $this->access_level === 'employee';
     }
 
+    public function hasModulePermission(string $permission): bool
+    {
+        if ($this->isSuperAdmin()) {
+            return true;
+        }
+
+        $permissions = $this->module_permissions ?? [];
+
+        return in_array($permission, $permissions, true);
+    }
+
+    public function hasAnyModulePermission(array $permissions): bool
+    {
+        foreach ($permissions as $permission) {
+            if ($this->hasModulePermission($permission)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
     public function employee(): HasOne
     {
         return $this->hasOne(Employee::class);
     }
 }
+

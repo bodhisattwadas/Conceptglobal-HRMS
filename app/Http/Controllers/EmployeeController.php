@@ -9,6 +9,7 @@ use App\Models\Employee;
 use App\Models\EmployeeBankDetail;
 use App\Models\EmployeeWorkInformation;
 use App\Models\JobPosition;
+use App\Models\PayrollSalaryStructure;
 use App\Models\MasterSetting;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
@@ -305,6 +306,8 @@ class EmployeeController extends Controller
             'jobPositions' => JobPosition::active()->orderBy('name')->get(),
             'managers' => Employee::where('is_active', true)->orderBy('first_name')->get(),
             'documentTypes' => $this->documentTypes(),
+            'salaryStructures' => PayrollSalaryStructure::orderBy('name')->get(),
+            'employeeCategories' => ['Permanent', 'Probation', 'Contract', 'Consultant', 'Intern', 'Part-time'],
             'timezones' => [
                 'Asia/Kolkata',
                 'America/Los_Angeles',
@@ -385,8 +388,12 @@ class EmployeeController extends Controller
             'esi_account_number' => ['nullable', 'string', 'max:80'],
             'resignation_date' => ['nullable', 'date'],
             'permanent_address' => ['nullable', 'string'],
+            'employee_category' => ['nullable', 'string', 'max:80'],
+            'salary_structure_reference' => ['nullable', 'string', 'max:40'],
             'access_level' => ['nullable', 'in:employee,super_admin'],
             'login_password' => ['nullable', 'string', 'min:8', 'confirmed'],
+            'module_permissions' => ['nullable', 'array'],
+            'module_permissions.*' => ['string', 'in:payroll.view,payroll.manage,payroll.approve'],
         ]);
 
         $additionalInfo = array_replace($employee?->additional_info ?? [], array_filter([
@@ -398,6 +405,8 @@ class EmployeeController extends Controller
             'esi_account_number' => $data['esi_account_number'] ?? null,
             'resignation_date' => $data['resignation_date'] ?? null,
             'permanent_address' => $data['permanent_address'] ?? null,
+            'employee_category' => $data['employee_category'] ?? null,
+            'salary_structure_reference' => $data['salary_structure_reference'] ?? null,
         ], fn ($value) => $value !== null));
         return [
             'employee' => [
@@ -607,4 +616,6 @@ class EmployeeController extends Controller
         return redirect()->route('employees.index')->with('status', 'Bulk action completed.');
     }
 }
+
+
 

@@ -11,20 +11,20 @@
     });
 @endphp
 
-@if($showModuleShortcuts ?? true)
+@if(($showModuleShortcuts ?? true) && $employee)
     <div class="d-flex flex-wrap gap-2 mb-3">
         @foreach ([
-            ['Contracts', 'bi-file-earmark-text'],
-            ['Time Off', 'bi-calendar2-week'],
-            ['Documents', 'bi-folder2-open'],
-            ['Payslips', 'bi-receipt'],
-            ['Timesheets', 'bi-clock-history'],
-            ['Loans', 'bi-bank'],
-        ] as [$label, $icon])
-            <button type="button" class="btn btn-sm btn-light border">
+            ['Contracts', 'bi-file-earmark-text', route('payroll.contracts.index')],
+            ['Time Off', 'bi-calendar2-week', route('leaves.requests')],
+            ['Documents', 'bi-folder2-open', route('employees.documents.create', $employee)],
+            ['Payslips', 'bi-receipt', route('payroll.batches.index')],
+            ['Timesheets', 'bi-clock-history', route('employees.timesheets.index', $employee)],
+            ['Loans', 'bi-bank', route('loans.index')],
+        ] as [$label, $icon, $url])
+            <a href="{{ $url }}" class="btn btn-sm btn-light border">
                 <i class="bi {{ $icon }}"></i>
                 {{ $label }}
-            </button>
+            </a>
         @endforeach
     </div>
 @endif
@@ -292,6 +292,22 @@
         <label class="form-label">Confirm Login Password</label>
         <input name="login_password_confirmation" type="password" class="form-control" autocomplete="new-password" placeholder="Confirm new password">
     </div>
+    <div class="col-12">
+        <label class="form-label">Module Permissions</label>
+        <div class="d-flex flex-wrap gap-3 border rounded p-2">
+            @foreach([
+                'payroll.view' => 'Payroll View',
+                'payroll.manage' => 'Payroll Manage',
+                'payroll.approve' => 'Payroll Approve',
+            ] as $permission => $label)
+                <label class="form-check-label">
+                    <input type="checkbox" class="form-check-input" name="module_permissions[]" value="{{ $permission }}" @checked(in_array($permission, $modulePermissions ?? [], true))>
+                    {{ $label }}
+                </label>
+            @endforeach
+        </div>
+        <div class="form-text">Super Admin ignores these because it already has every module permission.</div>
+    </div>
         </div>
     </div>
 
@@ -402,6 +418,29 @@
     <div class="tab-pane fade" id="payroll-info">
         <div class="row g-3">
             <div class="col-md-4">
+                <label class="form-label">Employee Category</label>
+                @php($employeeCategory = old('employee_category', $payrollInfo['employee_category'] ?? ''))
+                <select name="employee_category" class="form-select">
+                    <option value="">Select category</option>
+                    @foreach(($employeeCategories ?? []) as $category)
+                        <option value="{{ $category }}" @selected($employeeCategory === $category)>{{ $category }}</option>
+                    @endforeach
+                    @if($employeeCategory && !in_array($employeeCategory, $employeeCategories ?? [], true))
+                        <option value="{{ $employeeCategory }}" selected>{{ $employeeCategory }}</option>
+                    @endif
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">Salary Structure</label>
+                @php($salaryStructureReference = old('salary_structure_reference', $payrollInfo['salary_structure_reference'] ?? ''))
+                <select name="salary_structure_reference" class="form-select">
+                    <option value="">Use default payroll structure</option>
+                    @foreach(($salaryStructures ?? []) as $salaryStructure)
+                        <option value="{{ $salaryStructure->reference }}" @selected($salaryStructureReference === $salaryStructure->reference)>{{ $salaryStructure->name }} ({{ $salaryStructure->reference }})</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-md-4">
                 <label class="form-label">Father's Name</label>
                 <input name="father_name" value="{{ old('father_name', $payrollInfo['father_name'] ?? '') }}" class="form-control">
             </div>
@@ -507,4 +546,7 @@
         });
     </script>
 @endpush
+
+
+
 

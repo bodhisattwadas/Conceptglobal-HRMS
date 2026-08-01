@@ -12,10 +12,30 @@ class EnsureAccessLevel
     {
         $user = $request->user();
 
-        if (! $user || ! in_array($user->access_level, $levels, true)) {
+        if (! $user) {
             abort(403, 'You do not have permission to access this page.');
         }
 
-        return $next($request);
+        if (in_array($user->access_level, $levels, true) || $this->hasRouteModuleAccess($request)) {
+            return $next($request);
+        }
+
+        abort(403, 'You do not have permission to access this page.');
+    }
+
+    private function hasRouteModuleAccess(Request $request): bool
+    {
+        $user = $request->user();
+        $routeName = (string) $request->route()?->getName();
+
+        if (str_starts_with($routeName, 'payroll.')) {
+            return match (true) {
+                $request->isMethod('get') => $user->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']),
+                str_contains($routeName, '.approve') || str_contains($routeName, '.close') => $user->hasAnyModulePermission(['payroll.approve']),
+                default => $user->hasAnyModulePermission(['payroll.manage']),
+            };
+        }
+
+        return false;
     }
 }

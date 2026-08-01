@@ -3,8 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Employee;
+use App\Models\Company;
+use App\Models\EmployeeWorkInformation;
 use App\Models\PayrollPayslip;
 use App\Models\PayrollPayslipBatch;
+use App\Models\PayrollContract;
+use App\Models\PayrollSalaryStructure;
+use App\Models\PayrollSalaryStructureRule;
 use App\Models\PayrollSalaryRule;
 use App\Models\User;
 use App\Services\Payroll\AmountInWordsService;
@@ -101,7 +106,7 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertStringContainsString('Leave Summary', $html);
         $this->assertStringContainsString("Employer's Contribution (CTC)", $html);
         $this->assertStringContainsString('Miscellaneous Information', $html);
-        $this->assertStringContainsString('Salary Paid From Apr/2025 To Feb/2026', $html);
+        $this->assertStringNotContainsString('Salary Paid From Apr/2025 To Feb/2026', $html);
         $this->assertStringContainsString('This is a computer generated payslip, does not require signature.', $html);
     }
     public function test_salary_rule_can_be_edited_with_dynamic_calculation_fields(): void
@@ -153,9 +158,109 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertEquals(45, (float) $rule->percentage);
         $this->assertSame('HRA is 45% of BASIC', $rule->python_code);
     }
+    public function test_active_contract_salary_structure_drives_payslip_calculation(): void
+    {
+        $basic = PayrollSalaryRule::create([
+            'name' => 'Basic Salary',
+            'code' => 'BASIC',
+            'sequence' => 10,
+            'active' => true,
+            'appears_on_payslip' => true,
+            'show_in_ytd' => true,
+            'show_in_ctc' => false,
+            'condition_based_on' => 'Always True',
+            'amount_type' => 'Fixed Amount',
+            'component_type' => 'earning',
+            'calculation_type' => 'fixed',
+            'fixed_amount' => 10000,
+        ]);
+        $hra = PayrollSalaryRule::create([
+            'name' => 'HRA',
+            'code' => 'HRA',
+            'sequence' => 20,
+            'active' => true,
+            'appears_on_payslip' => true,
+            'show_in_ytd' => true,
+            'show_in_ctc' => false,
+            'condition_based_on' => 'Always True',
+            'amount_type' => 'Percentage',
+            'component_type' => 'earning',
+            'calculation_type' => 'percentage',
+            'percentage' => 50,
+            'base_rule_code' => 'BASIC',
+        ]);
+
+        $senior = PayrollSalaryStructure::create(['name' => 'Senior Structure', 'reference' => 'SENIOR', 'salary_rules_count' => 0]);
+        PayrollSalaryStructureRule::create(['payroll_salary_structure_id' => $senior->id, 'payroll_salary_rule_id' => $basic->id, 'calculation_type' => 'fixed', 'fixed_amount' => 30000, 'sequence' => 10, 'active' => true]);
+        PayrollSalaryStructureRule::create(['payroll_salary_structure_id' => $senior->id, 'payroll_salary_rule_id' => $hra->id, 'calculation_type' => 'percentage', 'percentage' => 40, 'base_rule_code' => 'BASIC', 'sequence' => 20, 'active' => true]);
+        $senior->refreshRulesCount();
+
+        $employee = Employee::create([
+            'first_name' => 'Contract',
+            'last_name' => 'Employee',
+            'email' => 'contract.employee@example.test',
+            'additional_info' => ['salary_structure_reference' => 'MISSING'],
+        ]);
+        PayrollContract::create([
+            'employee_id' => $employee->id,
+            'contract_name' => 'Contract Employee - FY 2025-26',
+            'start_date' => '2025-04-01',
+            'end_date' => '2026-03-31',
+            'salary_structure' => 'SENIOR',
+            'state' => 'running',
+        ]);
+
+        $payslip = PayrollPayslip::create([
+            'employee_id' => $employee->id,
+            'reference' => 'CONTRACT-SLIP',
+            'name' => 'Contract driven salary slip',
+            'date_from' => '2026-02-01',
+            'date_to' => '2026-02-28',
+            'status' => 'computed',
+        ]);
+
+        app(PayslipSnapshotService::class)->persist($payslip);
+        $snapshot = $payslip->fresh()->calculation_snapshot;
+
+        $this->assertEquals(42000.00, $snapshot['totals']['gross_earnings']);
+        $this->assertSame('BASIC SALARY', $snapshot['earnings'][0]['name']);
+        $this->assertEquals(30000.00, $snapshot['earnings'][0]['amount']);
+        $this->assertSame('HRA', $snapshot['earnings'][1]['name']);
+        $this->assertEquals(12000.00, $snapshot['earnings'][1]['amount']);
+    }
+    public function test_payslip_header_uses_employee_company_name_and_address(): void
+    {
+        $company = Company::create([
+            'name' => 'Concept Global Payroll LLP',
+            'address' => 'Payroll Tower, Kolkata',
+            'city' => 'Kolkata',
+            'country' => 'India',
+        ]);
+        $employee = Employee::create([
+            'first_name' => 'Company',
+            'last_name' => 'Header',
+            'email' => 'company-header@example.test',
+        ]);
+        EmployeeWorkInformation::create([
+            'employee_id' => $employee->id,
+            'company_id' => $company->id,
+            'is_active' => true,
+        ]);
+        $payslip = PayrollPayslip::create([
+            'employee_id' => $employee->id,
+            'reference' => 'COMPANY-SLIP',
+            'name' => 'Company header salary slip',
+            'date_from' => '2026-02-01',
+            'date_to' => '2026-02-28',
+            'status' => 'computed',
+        ]);
+
+        app(PayslipSnapshotService::class)->persist($payslip);
+        $snapshot = $payslip->fresh()->calculation_snapshot;
+
+        $this->assertSame('Concept Global Payroll LLP', $snapshot['company']['name']);
+        $this->assertSame('Payroll Tower, Kolkata', $snapshot['company']['address']);
+    }
 }
-
-
-
 
 

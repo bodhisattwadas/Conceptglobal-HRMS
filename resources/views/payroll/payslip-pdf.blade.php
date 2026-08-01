@@ -12,7 +12,8 @@
         .center { text-align: center; }
         .right { text-align: right; }
         .bold { font-weight: 700; }
-        .logo { width: 52px; height: 32px; margin: 0 auto 2px; border: 1px solid #000; font-size: 15px; font-weight: 700; line-height: 32px; }
+        .logo { width: 64px; height: 38px; margin: 0 auto 2px; border: 1px solid #000; font-size: 15px; font-weight: 700; line-height: 38px; }
+        .logo img { max-width: 60px; max-height: 34px; object-fit: contain; padding-top: 2px; }
         .company { font-size: 13px; font-weight: 700; }
         .title { font-size: 12px; font-weight: 700; margin-top: 5px; }
         .section { margin-top: 5px; }
@@ -25,7 +26,13 @@
 </head>
 <body>
     <div class="center">
-        <div class="logo">{{ $slip['company']['logo_text'] ?? 'EYO' }}</div>
+        <div class="logo">
+            @if(! empty($slip['company']['logo_file']) && file_exists($slip['company']['logo_file']))
+                <img src="{{ $slip['company']['logo_file'] }}" alt="{{ $slip['company']['name'] ?? '' }} logo">
+            @else
+                {{ $slip['company']['logo_text'] ?? 'EYO' }}
+            @endif
+        </div>
         <div class="company">{{ $slip['company']['name'] ?? '' }}</div>
         <div>{{ $slip['company']['address'] ?? '' }}</div>
         <div class="title">{{ $slip['period']['title'] ?? '' }}</div>
@@ -94,18 +101,7 @@
         @endforeach
     </table>
 
-    <table class="section">
-        <tr class="heading"><td colspan="4">{{ $slip['period']['fy_heading'] ?? '' }}</td></tr>
-        <tr class="bold center"><td>Earnings</td><td>Amount Rs.</td><td>Deductions</td><td>Amount Rs.</td></tr>
-        @php($rows = max(count($slip['ytd_earnings'] ?? []), count($slip['ytd_deductions'] ?? [])))
-        @for($i = 0; $i < $rows; $i++)
-            <tr><td>{{ $slip['ytd_earnings'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['ytd_earnings'][$i]) ? number_format($slip['ytd_earnings'][$i]['amount'], 2) : '' }}</td><td>{{ $slip['ytd_deductions'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['ytd_deductions'][$i]) ? number_format($slip['ytd_deductions'][$i]['amount'], 2) : '' }}</td></tr>
-        @endfor
-        <tr class="bold"><td>Gross Earnings</td><td class="amount">{{ number_format($slip['ytd_totals']['gross_earnings'] ?? 0, 2) }}</td><td>Gross Deductions</td><td class="amount">{{ number_format($slip['ytd_totals']['gross_deductions'] ?? 0, 2) }}</td></tr>
-        <tr class="bold"><td colspan="2">Net Pay</td><td colspan="2" class="amount">{{ number_format($slip['ytd_totals']['net_pay'] ?? 0, 2) }}</td></tr>
-        <tr class="bold"><td colspan="4">In Words : Rs. {{ $slip['ytd_totals']['net_pay_words'] ?? '' }}</td></tr>
-    </table>
-
     <div class="notice">{{ $slip['footer'] ?? 'This is a computer generated payslip, does not require signature.' }}</div>
 </body>
 </html>
+

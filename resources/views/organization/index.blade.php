@@ -21,12 +21,13 @@
             <div class="card table-card">
                 <div class="card-header org-card-header fw-semibold">New Company</div>
                 <div class="card-body">
-                    <form method="post" action="{{ route('organization.companies.store') }}" class="vstack gap-3">
+                    <form method="post" action="{{ route('organization.companies.store') }}" class="vstack gap-3" enctype="multipart/form-data">
                         @csrf
                         <input name="name" class="form-control" placeholder="Company name" required>
                         <input name="city" class="form-control" placeholder="City">
                         <input name="country" class="form-control" placeholder="Country">
                         <textarea name="address" class="form-control" rows="3" placeholder="Address"></textarea>
+                        <input type="file" name="logo" class="form-control" accept="image/*">
                         <button class="btn btn-oh">Create Company</button>
                     </form>
                 </div>
@@ -43,6 +44,7 @@
                             <th>Name</th>
                             <th>Location</th>
                             <th>Status</th>
+                            <th class="text-end">Actions</th>
                         </tr>
                         </thead>
                         <tbody>
@@ -50,10 +52,11 @@
                             <tr>
                                 <td class="fw-semibold">{{ $company->name }}</td>
                                 <td>{{ collect([$company->city, $company->country])->filter()->join(', ') ?: '-' }}</td>
-                                <td><span class="badge text-bg-success">Active</span></td>
+                                <td><span class="badge {{ $company->is_active ? 'text-bg-success' : 'text-bg-secondary' }}">{{ $company->is_active ? 'Active' : 'Inactive' }}</span></td>
+                                <td class="text-end"><a href="{{ route('organization.companies.edit', $company) }}" class="btn btn-sm btn-oh-light">Edit</a></td>
                             </tr>
                         @empty
-                            <tr><td colspan="3" class="text-center text-secondary py-4">No companies yet.</td></tr>
+                            <tr><td colspan="4" class="text-center text-secondary py-4">No companies yet.</td></tr>
                         @endforelse
                         </tbody>
                     </table>
@@ -266,3 +269,4 @@
         }
     </style>
 @endpush
+

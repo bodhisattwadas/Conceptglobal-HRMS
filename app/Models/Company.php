@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
     'state',
     'city',
     'zip',
+    'logo_path',
     'date_format',
     'time_format',
     'is_active',
@@ -37,3 +38,4 @@ class Company extends Model
         return $this->belongsToMany(Department::class)->withTimestamps();
     }
 }
+

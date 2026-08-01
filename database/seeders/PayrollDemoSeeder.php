@@ -10,9 +10,11 @@ use App\Models\EmployeeWorkInformation;
 use App\Models\JobPosition;
 use App\Models\PayrollPayslip;
 use App\Models\PayrollPayslipBatch;
+use App\Models\PayrollContract;
 use App\Models\PayrollContributionRegister;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
+use App\Models\PayrollSalaryStructureRule;
 use App\Models\PayrollSetting;
 use App\Services\Payroll\PayslipSnapshotService;
 use Illuminate\Database\Seeder;
@@ -113,6 +115,23 @@ class PayrollDemoSeeder extends Seeder
                     ]
                 );
 
+                PayrollContract::updateOrCreate(
+                    ['employee_id' => $employee->id, 'contract_name' => $employee->full_name.' - FY 2025-26 Contract'],
+                    [
+                        'department_id' => $employee->workInformation?->department_id ?: $department->id,
+                        'job_position_id' => $employee->workInformation?->job_position_id ?: $positions[$profile['position']]->id,
+                        'start_date' => '2025-04-01',
+                        'end_date' => '2026-03-31',
+                        'notice_period_days' => 30,
+                        'employee_category' => $employee->additional_info['employee_category'] ?? 'Permanent',
+                        'salary_structure' => $employee->additional_info['salary_structure_reference'] ?? 'EYO-STD',
+                        'salary_structure_type' => 'Employee',
+                        'working_schedule' => 'Standard 40 Hours/week/Monthly',
+                        'hr_responsible' => 'Concept Admin',
+                        'state' => 'running',
+                        'notes' => 'Demo contract used by payroll calculation.',
+                    ]
+                );
                 $slip = PayrollPayslip::updateOrCreate(
                     ['payroll_payslip_batch_id' => $batch->id, 'employee_id' => $employee->id],
                     [
@@ -187,16 +206,33 @@ class PayrollDemoSeeder extends Seeder
                 ]
             );
         }
+
         foreach ([
-            ['name' => 'EYO Standard Salary Structure', 'reference' => 'EYO-STD', 'salary_rules_count' => 10],
-            ['name' => 'EYO Senior Staff Salary Structure', 'reference' => 'EYO-SR', 'salary_rules_count' => 11],
-            ['name' => 'EYO Probation Salary Structure', 'reference' => 'EYO-PROB', 'salary_rules_count' => 8],
-            ['name' => 'EYO Consultant Monthly Structure', 'reference' => 'EYO-CONS', 'salary_rules_count' => 6],
-        ] as $structure) {
-            PayrollSalaryStructure::updateOrCreate(
-                ['reference' => $structure['reference']],
-                ['name' => $structure['name'], 'salary_rules_count' => $structure['salary_rules_count']]
+            ['name' => 'EYO Standard Salary Structure', 'reference' => 'EYO-STD'],
+            ['name' => 'EYO Senior Staff Salary Structure', 'reference' => 'EYO-SR'],
+            ['name' => 'EYO Probation Salary Structure', 'reference' => 'EYO-PROB'],
+            ['name' => 'EYO Consultant Monthly Structure', 'reference' => 'EYO-CONS'],
+        ] as $structureData) {
+            $structure = PayrollSalaryStructure::updateOrCreate(
+                ['reference' => $structureData['reference']],
+                ['name' => $structureData['name']]
             );
+
+            PayrollSalaryRule::where('active', true)->get()->each(function (PayrollSalaryRule $rule) use ($structure): void {
+                PayrollSalaryStructureRule::updateOrCreate(
+                    ['payroll_salary_structure_id' => $structure->id, 'payroll_salary_rule_id' => $rule->id],
+                    [
+                        'calculation_type' => $rule->calculation_type ?? 'fixed',
+                        'fixed_amount' => $rule->fixed_amount ?? 0,
+                        'percentage' => $rule->percentage ?? 0,
+                        'base_rule_code' => $rule->base_rule_code,
+                        'sequence' => $rule->sequence ?? 10,
+                        'active' => ! in_array($rule->code, ['TDS', 'LOAN_REC'], true),
+                    ]
+                );
+            });
+
+            $structure->refreshRulesCount();
         }
 
         PayrollSetting::query()->updateOrCreate(
@@ -283,8 +319,12 @@ class PayrollDemoSeeder extends Seeder
             'payroll_employer_contributions' => $profile['employer_contributions'],
             'payroll_ytd_earnings' => $profile['ytd_earnings'],
             'payroll_ytd_deductions' => $profile['ytd_deductions'],
+            'salary_structure_reference' => 'EYO-STD',
         ];
     }
 }
+
+
+
 
 

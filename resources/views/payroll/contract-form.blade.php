@@ -22,7 +22,13 @@
             </div>
             <div class="loan-fields">
                 <label>Employee Category</label><input name="employee_category" value="Employee">
-                <label>Salary Structure</label><input name="salary_structure" value="Base for new structures">
+                                <label>Salary Structure</label>
+                <select name="salary_structure">
+                    <option value="">Select salary structure</option>
+                    @foreach(($salaryStructures ?? []) as $structure)
+                        <option value="{{ $structure->reference }}">{{ $structure->name }} ({{ $structure->reference }})</option>
+                    @endforeach
+                </select>
                 <label>Salary Structure Type</label><input name="salary_structure_type" value="Employee">
                 <label>Working Schedule</label><input name="working_schedule" value="Standard 40 Hours/week/Monthly">
                 <label>HR Responsible</label><input name="hr_responsible" value="Mitchell Admin">
@@ -37,3 +43,4 @@
     </form>
 </section>
 @endsection
+

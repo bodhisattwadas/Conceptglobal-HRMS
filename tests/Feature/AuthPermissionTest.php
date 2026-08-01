@@ -23,7 +23,7 @@ class AuthPermissionTest extends TestCase
     {
         $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
 
-        $this->get('/')->assertOk()->assertSee('Horilla HRMS');
+        $this->get('/')->assertOk()->assertSee('Concept HRMS');
     }
 
     public function test_employee_is_redirected_to_employee_dashboard_and_blocked_from_admin(): void
@@ -114,4 +114,61 @@ class AuthPermissionTest extends TestCase
         $this->assertSame('PAN Card', $employee->related_document_paths[0]['type']);
         Storage::disk('public')->assertExists($employee->related_document_paths[0]['path']);
     }
+    public function test_payroll_module_permission_allows_payroll_without_employee_module_access(): void
+    {
+        $user = User::factory()->create([
+            'access_level' => 'employee',
+            'module_permissions' => ['payroll.view'],
+        ]);
+
+        Employee::create([
+            'user_id' => $user->id,
+            'first_name' => 'Payroll',
+            'last_name' => 'Viewer',
+            'email' => 'payroll-viewer@example.test',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user);
+
+        $this->get(route('payroll.rules.index'))->assertOk()->assertSee('Salary Rules');
+        $this->get(route('employees.index'))->assertForbidden();
+    }
+
+    public function test_payroll_manage_permission_allows_payroll_write_actions(): void
+    {
+        $user = User::factory()->create([
+            'access_level' => 'employee',
+            'module_permissions' => ['payroll.manage'],
+        ]);
+
+        Employee::create([
+            'user_id' => $user->id,
+            'first_name' => 'Payroll',
+            'last_name' => 'Manager',
+            'email' => 'payroll-manager@example.test',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($user);
+
+        $this->post(route('payroll.rules.store'), [
+            'name' => 'Demo Rule',
+            'code' => 'DEMO_RULE',
+            'sequence' => 10,
+            'condition_based_on' => 'Always True',
+            'component_type' => 'earning',
+            'calculation_type' => 'fixed',
+            'fixed_amount' => 100,
+            'percentage' => 0,
+            'appears_on_payslip' => '1',
+            'show_in_ytd' => '1',
+        ])->assertRedirect(route('payroll.rules.index'));
+
+        $this->assertDatabaseHas('payroll_salary_rules', [
+            'code' => 'DEMO_RULE',
+            'fixed_amount' => 100,
+        ]);
+    }
 }
+

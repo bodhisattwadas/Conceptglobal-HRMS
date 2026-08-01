@@ -4,8 +4,11 @@ namespace App\Services\Payroll;
 
 use App\Models\Employee;
 use App\Models\PayrollPayslip;
+use App\Models\PayrollContract;
 use App\Models\PayrollSalaryRule;
+use App\Models\PayrollSalaryStructure;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\Storage;
 
 class PayslipSnapshotService
 {
@@ -19,7 +22,7 @@ class PayslipSnapshotService
         $month = $from?->format('M-Y') ?? '';
         $fyStartYear = $to && (int) $to->format('n') < 4 ? (int) $to->format('Y') - 1 : (int) ($to?->format('Y') ?? now()->year);
 
-        $components = $this->salaryRuleComponents($employee);
+        $components = $this->salaryRuleComponents($employee, $from, $to);
         $earnings = $components['earnings'];
         $deductions = $components['deductions'];
         $employer = $components['employer_contributions'];
@@ -38,11 +41,7 @@ class PayslipSnapshotService
         $ytdNet = $ytdGross - $ytdDeductionTotal;
 
         return [
-            'company' => [
-                'name' => 'EYO SOLUTIONS INDIA LLP',
-                'address' => $employee->workInformation?->company?->address ?? '',
-                'logo_text' => 'EYO',
-            ],
+            'company' => $this->companyHeader($employee),
             'employee' => $this->employeeDetails($employee),
             'period' => [
                 'title' => 'Pay Slip For the Month of '.$month,
@@ -95,7 +94,20 @@ class PayslipSnapshotService
 
         return $payslip;
     }
+    public function companyHeader(Employee $employee): array
+    {
+        $company = $employee->workInformation?->company;
+        $name = $company?->name ?: config('app.name', 'Company');
+        $address = $company?->address ?: collect([$company?->city, $company?->state, $company?->country, $company?->zip])->filter()->join(', ');
 
+        return [
+            'name' => $name,
+            'address' => $address,
+            'logo_text' => strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $name) ?: 'CO', 0, 3)),
+            'logo_path' => $company?->logo_path,
+            'logo_file' => $company?->logo_path ? Storage::disk('public')->path($company->logo_path) : null,
+        ];
+    }
     private function employeeDetails(Employee $employee): array
     {
         $info = $employee->additional_info ?? [];
@@ -169,7 +181,7 @@ class PayslipSnapshotService
         ], $defaults);
     }
 
-    private function salaryRuleComponents(Employee $employee): array
+    private function salaryRuleComponents(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to): array
     {
         $fallbackEarnings = [
             ['BASIC SALARY', 13750.00],
@@ -208,11 +220,25 @@ class PayslipSnapshotService
             ];
         }
 
-        $rules = PayrollSalaryRule::query()
-            ->where('active', true)
-            ->orderBy('sequence')
-            ->orderBy('id')
-            ->get();
+        $structure = $this->salaryStructure($employee, $from, $to);
+        $rules = $structure
+            ? $structure->structureRules()->where('active', true)->get()->map(function ($structureRule) {
+                $rule = $structureRule->rule;
+                if (! $rule) {
+                    return null;
+                }
+                $rule->calculation_type = $structureRule->calculation_type;
+                $rule->fixed_amount = $structureRule->fixed_amount;
+                $rule->percentage = $structureRule->percentage;
+                $rule->base_rule_code = $structureRule->base_rule_code;
+                $rule->sequence = $structureRule->sequence;
+                return $rule;
+            })->filter()->values()
+            : PayrollSalaryRule::query()
+                ->where('active', true)
+                ->orderBy('sequence')
+                ->orderBy('id')
+                ->get();
 
         if ($rules->isEmpty()) {
             $earnings = $this->components($employee, 'earnings', $fallbackEarnings);
@@ -277,7 +303,37 @@ class PayslipSnapshotService
             'ytd_deductions' => $ytdDeductions,
         ];
     }
+    private function salaryStructure(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to): ?PayrollSalaryStructure
+    {
+        $contract = PayrollContract::query()
+            ->where('employee_id', $employee->id)
+            ->where(function ($query) use ($to): void {
+                $query->whereNull('start_date')
+                    ->orWhereDate('start_date', '<=', $to?->toDateString() ?? now()->toDateString());
+            })
+            ->where(function ($query) use ($from): void {
+                $query->whereNull('end_date')
+                    ->orWhereDate('end_date', '>=', $from?->toDateString() ?? now()->toDateString());
+            })
+            ->whereNotIn('state', ['cancelled', 'expired'])
+            ->orderByDesc('start_date')
+            ->first();
 
+        $reference = $contract?->salary_structure ?: ($employee->additional_info['salary_structure_reference'] ?? null);
+
+        if ($reference) {
+            return PayrollSalaryStructure::with('structureRules.rule')
+                ->where(function ($query) use ($reference): void {
+                    $query->where('reference', $reference)->orWhere('name', $reference);
+                })
+                ->first();
+        }
+
+        return PayrollSalaryStructure::with('structureRules.rule')
+            ->orderByRaw("CASE WHEN reference = 'EYO-STD' THEN 0 ELSE 1 END")
+            ->orderBy('id')
+            ->first();
+    }
     private function calculateRuleAmount(PayrollSalaryRule $rule, array $amountsByCode): float
     {
         if ($rule->calculation_type === 'percentage') {
@@ -305,6 +361,4 @@ class PayslipSnapshotService
         return round(array_sum(array_column($rows, 'amount')), 2);
     }
 }
-
-
 

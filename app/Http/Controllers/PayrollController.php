@@ -5,17 +5,18 @@ namespace App\Http\Controllers;
 use App\Models\Employee;
 use App\Models\PayrollContract;
 use App\Models\PayrollContributionRegister;
-use App\Models\PayrollPayslipBatch;
 use App\Models\PayrollPayslip;
-use App\Models\PayrollSetting;
+use App\Models\PayrollPayslipBatch;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
+use App\Models\PayrollSalaryStructureRule;
+use App\Models\PayrollSetting;
 use App\Services\Payroll\PayslipSnapshotService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Symfony\Component\HttpFoundation\Response;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 
 class PayrollController extends Controller
 {
@@ -25,6 +26,7 @@ class PayrollController extends Controller
             'employees' => Employee::with('workInformation.department', 'workInformation.jobPosition')->orderBy('first_name')->get(),
         ]);
     }
+
     public function storeContract(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -41,13 +43,16 @@ class PayrollController extends Controller
             'state' => ['nullable', 'string', 'max:40'],
             'notes' => ['nullable', 'string'],
         ]);
+
         $employee = Employee::with('workInformation')->findOrFail($data['employee_id']);
         $contract = PayrollContract::create($data + [
             'department_id' => $employee->workInformation?->department_id,
             'job_position_id' => $employee->workInformation?->job_position_id,
         ]);
+
         return redirect()->route('payroll.contracts.show', $contract)->with('status', 'Payroll contract created.');
     }
+
     public function contracts(): View
     {
         return view('payroll.contracts-index', [
@@ -58,18 +63,46 @@ class PayrollController extends Controller
     public function structures(): View
     {
         return view('payroll.structures-index', [
-            'structures' => PayrollSalaryStructure::orderBy('name')->paginate(20),
+            'structures' => PayrollSalaryStructure::withCount(['structureRules as active_rules_count' => fn ($query) => $query->where('active', true)])
+                ->orderBy('name')
+                ->paginate(20),
         ]);
     }
-    public function createStructure(): View { return view('payroll.structure-form', ['structure' => null]); }
+
+    public function createStructure(): View
+    {
+        return view('payroll.structure-form', [
+            'structure' => null,
+            'rules' => PayrollSalaryRule::where('active', true)->orderBy('sequence')->get(),
+            'selectedRules' => collect(),
+        ]);
+    }
+
     public function storeStructure(Request $request): RedirectResponse
     {
-        PayrollSalaryStructure::create($request->validate([
-            'name' => ['required', 'string', 'max:150'],
-            'reference' => ['required', 'string', 'max:40', 'unique:payroll_salary_structures,reference'],
-            'salary_rules_count' => ['nullable', 'integer', 'min:0'],
-        ]) + ['salary_rules_count' => (int) $request->input('salary_rules_count', 0)]);
+        $structure = PayrollSalaryStructure::create($this->validateStructure($request));
+        $this->syncStructureRules($request, $structure);
+
         return redirect()->route('payroll.structures.index')->with('status', 'Salary structure created.');
+    }
+
+    public function editStructure(PayrollSalaryStructure $structure): View
+    {
+        $structure->load('structureRules.rule');
+
+        return view('payroll.structure-form', [
+            'structure' => $structure,
+            'rules' => PayrollSalaryRule::where('active', true)->orderBy('sequence')->get(),
+            'selectedRules' => $structure->structureRules->keyBy('payroll_salary_rule_id'),
+        ]);
+    }
+
+    public function updateStructure(Request $request, PayrollSalaryStructure $structure): RedirectResponse
+    {
+        $structure->update($this->validateStructure($request, $structure));
+        $this->syncStructureRules($request, $structure);
+
+        return redirect()->route('payroll.structures.index')->with('status', 'Salary structure updated.');
     }
 
     public function rule(PayrollSalaryRule $rule): View
@@ -83,6 +116,7 @@ class PayrollController extends Controller
             'rules' => PayrollSalaryRule::latest()->paginate(20),
         ]);
     }
+
     public function createRule(): View
     {
         return view('payroll.rule-form', [
@@ -90,11 +124,13 @@ class PayrollController extends Controller
             'registers' => PayrollContributionRegister::orderBy('name')->get(),
         ]);
     }
+
     public function storeRule(Request $request): RedirectResponse
     {
         PayrollSalaryRule::create($this->validateRule($request));
         return redirect()->route('payroll.rules.index')->with('status', 'Salary rule created.');
     }
+
     public function editRule(PayrollSalaryRule $rule): View
     {
         return view('payroll.rule-form', [
@@ -102,6 +138,7 @@ class PayrollController extends Controller
             'registers' => PayrollContributionRegister::orderBy('name')->get(),
         ]);
     }
+
     public function updateRule(Request $request, PayrollSalaryRule $rule): RedirectResponse
     {
         $rule->update($this->validateRule($request, $rule));
@@ -110,9 +147,7 @@ class PayrollController extends Controller
 
     public function batch(PayrollPayslipBatch $batch): View
     {
-        return view('payroll.batch-show', [
-            'batch' => $batch->load('payslips.employee'),
-        ]);
+        return view('payroll.batch-show', ['batch' => $batch->load('payslips.employee')]);
     }
 
     public function batches(): View
@@ -121,10 +156,12 @@ class PayrollController extends Controller
             'batches' => PayrollPayslipBatch::withCount('payslips')->latest()->paginate(20),
         ]);
     }
+
     public function createBatch(): View
     {
         return view('payroll.batch-form');
     }
+
     public function storeBatch(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -133,11 +170,9 @@ class PayrollController extends Controller
             'date_to' => ['required', 'date', 'after_or_equal:date_from'],
             'credit_note' => ['nullable'],
         ]);
-        $batch = PayrollPayslipBatch::create([
-            ...$data,
-            'credit_note' => $request->boolean('credit_note'),
-            'state' => 'draft',
-        ]);
+
+        $batch = PayrollPayslipBatch::create([...$data, 'credit_note' => $request->boolean('credit_note'), 'state' => 'draft']);
+
         return redirect()->route('payroll.batches.show', $batch)->with('status', 'Payslip batch created.');
     }
 
@@ -150,10 +185,7 @@ class PayrollController extends Controller
         $employees = Employee::with('workInformation.jobPosition', 'bankDetail')->orderBy('first_name')->get();
         foreach ($employees as $employee) {
             $slip = PayrollPayslip::firstOrCreate(
-                [
-                    'payroll_payslip_batch_id' => $batch->id,
-                    'employee_id' => $employee->id,
-                ],
+                ['payroll_payslip_batch_id' => $batch->id, 'employee_id' => $employee->id],
                 [
                     'reference' => 'SLIP'.str_pad((string) (PayrollPayslip::max('id') + 1), 4, '0', STR_PAD_LEFT),
                     'name' => 'Salary Slip of '.$employee->full_name.' for '.optional($batch->date_from)->format('F-Y'),
@@ -174,11 +206,13 @@ class PayrollController extends Controller
 
     public function approveBatch(PayrollPayslipBatch $batch): RedirectResponse
     {
-        if (!in_array($batch->state, ['computed', 'approved'], true)) {
+        if (! in_array($batch->state, ['computed', 'approved'], true)) {
             return back()->with('status', 'Compute payslips before approval.');
         }
+
         $batch->payslips()->update(['status' => 'approved']);
         $batch->update(['state' => 'approved']);
+
         return back()->with('status', 'All payslips approved.');
     }
 
@@ -187,16 +221,16 @@ class PayrollController extends Controller
         if ($batch->state !== 'approved') {
             return back()->with('status', 'Only approved batch can be closed.');
         }
+
         $batch->payslips()->update(['status' => 'done']);
         $batch->update(['state' => 'closed']);
+
         return back()->with('status', 'Batch closed.');
     }
 
     public function contract(PayrollContract $contract): View
     {
-        return view('payroll.contract-show', [
-            'contract' => $contract->load('employee', 'department', 'jobPosition'),
-        ]);
+        return view('payroll.contract-show', ['contract' => $contract->load('employee', 'department', 'jobPosition')]);
     }
 
     public function downloadPayslip(PayrollPayslip $payslip, PayslipSnapshotService $snapshots): Response
@@ -206,35 +240,40 @@ class PayrollController extends Controller
             $snapshots->persist($payslip);
             $payslip->refresh()->load('employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail', 'batch');
         }
-        $filename = ($payslip->reference ?: 'payslip').'.pdf';
+
+        $slip = $payslip->calculation_snapshot;
+        $slip['company'] = $snapshots->companyHeader($payslip->employee);
 
         $pdf = Pdf::loadView('payroll.payslip-pdf', [
             'payslip' => $payslip,
-            'slip' => $payslip->calculation_snapshot,
+            'slip' => $slip,
         ])->setPaper('a4');
 
-        return $pdf->download($filename);
+        return $pdf->download(($payslip->reference ?: 'payslip').'.pdf');
     }
+
     public function registers(): View
     {
         return view('payroll.registers-index', [
             'registers' => PayrollContributionRegister::orderBy('name')->paginate(20),
         ]);
     }
+
     public function storeRegister(Request $request): RedirectResponse
     {
         PayrollContributionRegister::create($request->validate([
             'name' => ['required', 'string', 'max:120'],
             'code' => ['nullable', 'string', 'max:30'],
         ]) + ['active' => true]);
+
         return back()->with('status', 'Contribution register created.');
     }
+
     public function settings(): View
     {
-        return view('payroll.settings', [
-            'settings' => PayrollSetting::firstOrCreate([]),
-        ]);
+        return view('payroll.settings', ['settings' => PayrollSetting::firstOrCreate([])]);
     }
+
     public function updateSettings(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -242,13 +281,57 @@ class PayrollController extends Controller
             'default_working_days_per_month' => ['required', 'numeric', 'min:1'],
             'default_working_hours_per_day' => ['required', 'numeric', 'min:1'],
         ]);
+
         PayrollSetting::firstOrCreate([])->update($data + [
             'payroll_approval_required' => $request->boolean('payroll_approval_required'),
             'include_attendance_in_payroll' => $request->boolean('include_attendance_in_payroll'),
             'include_leave_in_payroll' => $request->boolean('include_leave_in_payroll'),
             'include_timesheet_in_payroll' => $request->boolean('include_timesheet_in_payroll'),
         ]);
+
         return back()->with('status', 'Payroll settings saved.');
+    }
+
+    private function validateStructure(Request $request, ?PayrollSalaryStructure $structure = null): array
+    {
+        $id = $structure?->id ?? 'NULL';
+
+        return $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'reference' => ['required', 'string', 'max:40', "unique:payroll_salary_structures,reference,{$id}"],
+        ]) + ['salary_rules_count' => 0];
+    }
+
+    private function syncStructureRules(Request $request, PayrollSalaryStructure $structure): void
+    {
+        $enabled = collect($request->input('rules', []))->map(fn ($value) => (int) $value)->all();
+        $payload = collect($request->input('structure_rules', []));
+
+        PayrollSalaryStructureRule::where('payroll_salary_structure_id', $structure->id)
+            ->whereNotIn('payroll_salary_rule_id', $enabled ?: [0])
+            ->delete();
+
+        foreach ($enabled as $ruleId) {
+            $rule = PayrollSalaryRule::find($ruleId);
+            if (! $rule) {
+                continue;
+            }
+
+            $row = $payload->get((string) $ruleId, []);
+            PayrollSalaryStructureRule::updateOrCreate(
+                ['payroll_salary_structure_id' => $structure->id, 'payroll_salary_rule_id' => $ruleId],
+                [
+                    'calculation_type' => $row['calculation_type'] ?? $rule->calculation_type ?? 'fixed',
+                    'fixed_amount' => $row['fixed_amount'] ?? $rule->fixed_amount ?? 0,
+                    'percentage' => $row['percentage'] ?? $rule->percentage ?? 0,
+                    'base_rule_code' => ! empty($row['base_rule_code']) ? strtoupper($row['base_rule_code']) : $rule->base_rule_code,
+                    'sequence' => $row['sequence'] ?? $rule->sequence ?? 10,
+                    'active' => true,
+                ]
+            );
+        }
+
+        $structure->refreshRulesCount();
     }
 
     private function validateRule(Request $request, ?PayrollSalaryRule $rule = null): array
@@ -288,9 +371,5 @@ class PayrollController extends Controller
         ]);
     }
 }
-
-
-
-
 
 

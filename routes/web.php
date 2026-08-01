@@ -32,6 +32,8 @@ Route::get('/', DashboardController::class)->middleware('auth')->name('dashboard
 Route::middleware(['auth', 'access:super_admin'])->group(function (): void {
     Route::get('/organization', [OrganizationController::class, 'index'])->name('organization.index');
     Route::post('/organization/companies', [OrganizationController::class, 'storeCompany'])->name('organization.companies.store');
+    Route::get('/organization/companies/{company}/edit', [OrganizationController::class, 'editCompany'])->name('organization.companies.edit');
+    Route::put('/organization/companies/{company}', [OrganizationController::class, 'updateCompany'])->name('organization.companies.update');
     Route::post('/organization/departments', [OrganizationController::class, 'storeDepartment'])->name('organization.departments.store');
     Route::post('/organization/job-positions', [OrganizationController::class, 'storeJobPosition'])->name('organization.job-positions.store');
     Route::get('/organization/job-positions/{jobPosition}/edit', [OrganizationController::class, 'editJobPosition'])->name('organization.job-positions.edit');
@@ -102,6 +104,8 @@ Route::prefix('payroll')->name('payroll.')->group(function (): void {
     Route::get('/salary-structures', [PayrollController::class, 'structures'])->name('structures.index');
     Route::get('/salary-structures/create', [PayrollController::class, 'createStructure'])->name('structures.create');
     Route::post('/salary-structures', [PayrollController::class, 'storeStructure'])->name('structures.store');
+    Route::get('/salary-structures/{structure}/edit', [PayrollController::class, 'editStructure'])->name('structures.edit');
+    Route::put('/salary-structures/{structure}', [PayrollController::class, 'updateStructure'])->name('structures.update');
     Route::get('/salary-rules', [PayrollController::class, 'rules'])->name('rules.index');
     Route::get('/salary-rules/create', [PayrollController::class, 'createRule'])->name('rules.create');
     Route::post('/salary-rules', [PayrollController::class, 'storeRule'])->name('rules.store');

@@ -7,6 +7,7 @@ use App\Models\Department;
 use App\Models\JobPosition;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class OrganizationController extends Controller
@@ -23,16 +24,39 @@ class OrganizationController extends Controller
 
     public function storeCompany(Request $request): RedirectResponse
     {
-        Company::create($request->validate([
-            'name' => ['required', 'string', 'max:100'],
-            'address' => ['nullable', 'string'],
-            'country' => ['nullable', 'string', 'max:100'],
-            'state' => ['nullable', 'string', 'max:100'],
-            'city' => ['nullable', 'string', 'max:100'],
-            'zip' => ['nullable', 'string', 'max:30'],
-        ]));
+        $data = $this->validatedCompany($request);
+
+        if ($request->hasFile('logo')) {
+            $data['logo_path'] = $request->file('logo')->store('company-logos', 'public');
+        }
+
+        Company::create($data);
 
         return back()->with('status', 'Company created.');
+    }
+
+    public function editCompany(Company $company): View
+    {
+        return view('organization.company-edit', ['company' => $company]);
+    }
+
+    public function updateCompany(Request $request, Company $company): RedirectResponse
+    {
+        $data = $this->validatedCompany($request);
+
+        if ($request->hasFile('logo')) {
+            if ($company->logo_path) {
+                Storage::disk('public')->delete($company->logo_path);
+            }
+
+            $data['logo_path'] = $request->file('logo')->store('company-logos', 'public');
+        }
+
+        $company->update($data);
+
+        return redirect()
+            ->route('organization.index', ['menu' => 'companies'])
+            ->with('status', 'Company updated.');
     }
 
     public function storeDepartment(Request $request): RedirectResponse
@@ -98,6 +122,25 @@ class OrganizationController extends Controller
             ->with('status', 'Job position deleted.');
     }
 
+    private function validatedCompany(Request $request): array
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'address' => ['nullable', 'string'],
+            'country' => ['nullable', 'string', 'max:100'],
+            'state' => ['nullable', 'string', 'max:100'],
+            'city' => ['nullable', 'string', 'max:100'],
+            'zip' => ['nullable', 'string', 'max:30'],
+            'is_active' => ['nullable'],
+            'logo' => ['nullable', 'image', 'max:2048'],
+        ]);
+
+        unset($data['logo']);
+        $data['is_active'] = $request->boolean('is_active', true);
+
+        return $data;
+    }
+
     private function validatedJobPosition(Request $request): array
     {
         return $request->validate([
@@ -107,5 +150,5 @@ class OrganizationController extends Controller
             'company_ids.*' => ['exists:companies,id'],
         ]);
     }
-
 }
+
