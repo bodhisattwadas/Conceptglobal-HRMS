@@ -139,7 +139,7 @@ A salary rule is one salary component. It can be an earning, deduction, employer
 | Base Rule Code | Rule code used as base | BASIC |
 | Active | Whether the rule is usable | Yes |
 | Appears on Payslip | Whether to print on payslip | Yes |
-| Show in YTD | Whether to include in year-to-date calculations | Yes |
+| Show in Paid Summary | Whether to include in the salary-paid summary | Yes |
 | Show in CTC | Whether to include in CTC displays | Depends on rule |
 | Contribution Register | PF/ESI/PT/TDS grouping | PF |
 | Formula Notes | Notes only, not executable code | HRA is 50% of BASIC |
@@ -175,7 +175,7 @@ If HRA is 50% of BASIC, BASIC must have a lower sequence than HRA.
 | Calculation Type | Fixed Amount |
 | Fixed Amount | 13750 |
 | Appears on Payslip | Yes |
-| Show in YTD | Yes |
+| Show in Paid Summary | Yes |
 
 #### HRA
 
@@ -393,7 +393,7 @@ The PDF includes:
 - Miscellaneous information
 - Computer-generated payslip notice
 
-The financial-year-to-date salary block is currently hidden from the PDF because it was marked as not required.
+The salary-paid summary block is shown in the PDF after Miscellaneous Information. It totals actual paid salary from the last 12 months of available payslip history. If the employee has fewer than 12 months of payslips, it totals all available previous paid months plus the current month.
 
 ## 9. Payroll Settings
 
@@ -686,3 +686,4 @@ Check:
 8. Download and review sample employee payslips.
 9. Approve payslips.
 10. Close batch after final confirmation.
+

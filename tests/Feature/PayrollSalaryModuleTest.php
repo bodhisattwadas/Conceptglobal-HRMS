@@ -60,17 +60,17 @@ class PayrollSalaryModuleTest extends TestCase
         $snapshot = $payslip->fresh()->calculation_snapshot;
 
         $this->assertSame('Pay Slip For the Month of Feb-2026', $snapshot['period']['title']);
-        $this->assertSame('Salary Paid From Apr/2025 To Feb/2026', $snapshot['period']['fy_heading']);
+        $this->assertSame('Salary Paid From Feb/2026 To Feb/2026', $snapshot['period']['fy_heading']);
         $this->assertSame(28, $snapshot['attendance']['Total Paid Days']);
         $this->assertSame(1, $snapshot['attendance']['Paid Leaves']);
         $this->assertEquals(25700.00, $snapshot['totals']['gross_earnings']);
         $this->assertEquals(1950.00, $snapshot['totals']['total_deductions']);
         $this->assertEquals(23750.00, $snapshot['totals']['net_pay']);
         $this->assertEquals(27500.00, $snapshot['totals']['total_ctc']);
-        $this->assertEquals(287700.00, $snapshot['ytd_totals']['gross_earnings']);
-        $this->assertEquals(21450.00, $snapshot['ytd_totals']['gross_deductions']);
-        $this->assertEquals(266250.00, $snapshot['ytd_totals']['net_pay']);
-        $this->assertSame('Two Lakh Sixty Six Thousand Two Hundred Fifty Only', $snapshot['ytd_totals']['net_pay_words']);
+        $this->assertEquals(25700.00, $snapshot['ytd_totals']['gross_earnings']);
+        $this->assertEquals(1950.00, $snapshot['ytd_totals']['gross_deductions']);
+        $this->assertEquals(23750.00, $snapshot['ytd_totals']['net_pay']);
+        $this->assertSame('Twenty Three Thousand Seven Hundred Fifty Only', $snapshot['ytd_totals']['net_pay_words']);
     }
 
     public function test_amount_in_words_uses_indian_numbering(): void
@@ -106,7 +106,7 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertStringContainsString('Leave Summary', $html);
         $this->assertStringContainsString("Employer's Contribution (CTC)", $html);
         $this->assertStringContainsString('Miscellaneous Information', $html);
-        $this->assertStringNotContainsString('Salary Paid From Apr/2025 To Feb/2026', $html);
+        $this->assertStringContainsString('Salary Paid From Feb/2026 To Feb/2026', $html);
         $this->assertStringContainsString('This is a computer generated payslip, does not require signature.', $html);
     }
     public function test_salary_rule_can_be_edited_with_dynamic_calculation_fields(): void
@@ -261,6 +261,59 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertSame('Concept Global Payroll LLP', $snapshot['company']['name']);
         $this->assertSame('Payroll Tower, Kolkata', $snapshot['company']['address']);
     }
-}
 
+    public function test_salary_paid_summary_uses_last_available_paid_months(): void
+    {
+        $employee = Employee::create([
+            'first_name' => 'Rolling',
+            'last_name' => 'Employee',
+            'email' => 'rolling.employee@example.test',
+        ]);
+
+        PayrollPayslip::create([
+            'employee_id' => $employee->id,
+            'reference' => 'OLD-SLIP',
+            'name' => 'Old salary slip',
+            'date_from' => '2025-12-01',
+            'date_to' => '2025-12-31',
+            'status' => 'done',
+            'calculation_snapshot' => [
+                'earnings' => [['name' => 'BASIC SALARY', 'amount' => 10000], ['name' => 'HRA', 'amount' => 5000]],
+                'deductions' => [['name' => 'PF', 'amount' => 1200]],
+            ],
+        ]);
+
+        PayrollPayslip::create([
+            'employee_id' => $employee->id,
+            'reference' => 'TOO-OLD-SLIP',
+            'name' => 'Too old salary slip',
+            'date_from' => '2024-12-01',
+            'date_to' => '2024-12-31',
+            'status' => 'done',
+            'calculation_snapshot' => [
+                'earnings' => [['name' => 'BASIC SALARY', 'amount' => 99999]],
+                'deductions' => [['name' => 'PF', 'amount' => 99999]],
+            ],
+        ]);
+
+        $payslip = PayrollPayslip::create([
+            'employee_id' => $employee->id,
+            'reference' => 'ROLLING-SLIP',
+            'name' => 'Rolling salary slip',
+            'date_from' => '2026-02-01',
+            'date_to' => '2026-02-28',
+            'status' => 'computed',
+        ]);
+
+        app(PayslipSnapshotService::class)->persist($payslip);
+        $snapshot = $payslip->fresh()->calculation_snapshot;
+
+        $this->assertSame('Salary Paid From Dec/2025 To Feb/2026', $snapshot['period']['fy_heading']);
+        $this->assertEquals(40700.00, $snapshot['ytd_totals']['gross_earnings']);
+        $this->assertEquals(3150.00, $snapshot['ytd_totals']['gross_deductions']);
+        $this->assertEquals(37550.00, $snapshot['ytd_totals']['net_pay']);
+        $this->assertEquals(23750.00, $snapshot['ytd_earnings'][0]['amount']);
+        $this->assertEquals(11875.00, $snapshot['ytd_earnings'][1]['amount']);
+    }
+}
 

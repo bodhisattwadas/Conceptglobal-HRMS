@@ -3,8 +3,8 @@
 namespace App\Services\Payroll;
 
 use App\Models\Employee;
-use App\Models\PayrollPayslip;
 use App\Models\PayrollContract;
+use App\Models\PayrollPayslip;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
 use Carbon\CarbonInterface;
@@ -20,7 +20,6 @@ class PayslipSnapshotService
         $from = $payslip->date_from;
         $to = $payslip->date_to;
         $month = $from?->format('M-Y') ?? '';
-        $fyStartYear = $to && (int) $to->format('n') < 4 ? (int) $to->format('Y') - 1 : (int) ($to?->format('Y') ?? now()->year);
 
         $components = $this->salaryRuleComponents($employee, $from, $to);
         $earnings = $components['earnings'];
@@ -32,13 +31,7 @@ class PayslipSnapshotService
         $netPay = $gross - $deductionTotal;
         $employerContribution = $this->sum(array_slice($employer, 1));
         $totalCtc = $gross + $employerContribution;
-
-        $ytdMonths = $this->financialYearMonths($from, $to);
-        $ytdEarnings = $this->ytdComponents($employee, 'ytd_earnings', $components['ytd_earnings'], $ytdMonths);
-        $ytdDeductions = $this->ytdComponents($employee, 'ytd_deductions', $components['ytd_deductions'], $ytdMonths);
-        $ytdGross = $this->sum($ytdEarnings);
-        $ytdDeductionTotal = $this->sum($ytdDeductions);
-        $ytdNet = $ytdGross - $ytdDeductionTotal;
+        $rollingPaid = $this->rollingPaidSummary($payslip, $earnings, $deductions, $from, $to);
 
         return [
             'company' => $this->companyHeader($employee),
@@ -47,7 +40,7 @@ class PayslipSnapshotService
                 'title' => 'Pay Slip For the Month of '.$month,
                 'from' => $from?->format('d/m/Y') ?? '',
                 'to' => $to?->format('d/m/Y') ?? '',
-                'fy_heading' => 'Salary Paid From Apr/'.$fyStartYear.' To '.($to?->format('M/Y') ?? ''),
+                'fy_heading' => $rollingPaid['heading'],
             ],
             'attendance' => $this->attendance($employee),
             'leave_rows' => $this->leaveRows($employee),
@@ -67,14 +60,9 @@ class PayslipSnapshotService
                 'total_ctc' => $totalCtc,
                 'total_ctc_words' => $this->words->convert($totalCtc),
             ],
-            'ytd_earnings' => $ytdEarnings,
-            'ytd_deductions' => $ytdDeductions,
-            'ytd_totals' => [
-                'gross_earnings' => $ytdGross,
-                'gross_deductions' => $ytdDeductionTotal,
-                'net_pay' => $ytdNet,
-                'net_pay_words' => $this->words->convert($ytdNet),
-            ],
+            'ytd_earnings' => $rollingPaid['earnings'],
+            'ytd_deductions' => $rollingPaid['deductions'],
+            'ytd_totals' => $rollingPaid['totals'],
             'footer' => 'This is a computer generated payslip, does not require signature.',
         ];
     }
@@ -94,6 +82,7 @@ class PayslipSnapshotService
 
         return $payslip;
     }
+
     public function companyHeader(Employee $employee): array
     {
         $company = $employee->workInformation?->company;
@@ -108,6 +97,7 @@ class PayslipSnapshotService
             'logo_file' => $company?->logo_path ? Storage::disk('public')->path($company->logo_path) : null,
         ];
     }
+
     private function employeeDetails(Employee $employee): array
     {
         $info = $employee->additional_info ?? [];
@@ -169,18 +159,6 @@ class PayslipSnapshotService
         ], $components);
     }
 
-    private function ytdComponents(Employee $employee, string $key, array $defaults, int $months): array
-    {
-        if (isset($employee->additional_info['payroll_'.$key])) {
-            return $this->components($employee, $key, $defaults);
-        }
-
-        return array_map(fn (array $row): array => [
-            'name' => $row['name'],
-            'amount' => round((float) $row['amount'] * ($row['monthly_multiplier'] ?? $months), 2),
-        ], $defaults);
-    }
-
     private function salaryRuleComponents(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to): array
     {
         $fallbackEarnings = [
@@ -208,15 +186,6 @@ class PayslipSnapshotService
                 'earnings' => $earnings,
                 'deductions' => $deductions,
                 'employer_contributions' => $employer,
-                'ytd_earnings' => $this->components($employee, 'ytd_earnings', [
-                    ['BASIC SALARY', 13750.00],
-                    ['HRA', 6875.00],
-                    ['LTA', 1375.00],
-                    ['CHILDREN EDUCATION ALLOWANCE', 200.00],
-                    ['TAXABLE INCENTIVE', 5000.00 / 11],
-                    ['OTHERS', 3500.00],
-                ]),
-                'ytd_deductions' => $this->components($employee, 'ytd_deductions', $fallbackDeductions),
             ];
         }
 
@@ -252,8 +221,6 @@ class PayslipSnapshotService
                     ['name' => "EMPLOYER'S PROVIDENT FUND", 'amount' => 1800.00],
                     ['name' => "EMPLOYER'S STATE INSURANCE", 'amount' => 0.00],
                 ],
-                'ytd_earnings' => array_merge(array_map(fn ($row) => ['name' => $row[0], 'amount' => $row[1]], $fallbackEarnings), [['name' => 'TAXABLE INCENTIVE', 'amount' => 5000.00, 'monthly_multiplier' => 1]]),
-                'ytd_deductions' => array_map(fn ($row) => ['name' => $row[0], 'amount' => $row[1]], $fallbackDeductions),
             ];
         }
 
@@ -261,8 +228,6 @@ class PayslipSnapshotService
         $earnings = [];
         $deductions = [];
         $employerContributions = [];
-        $ytdEarnings = [];
-        $ytdDeductions = [];
 
         foreach ($rules as $rule) {
             $amount = $this->calculateRuleAmount($rule, $amountsByCode);
@@ -270,9 +235,6 @@ class PayslipSnapshotService
             $amountsByCode[$code] = $amount;
 
             if (! $rule->appears_on_payslip) {
-                if ($rule->show_in_ytd && $rule->component_type === 'earning') {
-                    $ytdEarnings[] = ['name' => strtoupper($rule->name), 'amount' => $amount, 'monthly_multiplier' => $code === 'TAX_INC' ? 1 : null];
-                }
                 continue;
             }
 
@@ -283,14 +245,6 @@ class PayslipSnapshotService
                 'employer_contribution' => $employerContributions[] = $row,
                 default => $earnings[] = $row,
             };
-
-            if ($rule->show_in_ytd) {
-                if ($rule->component_type === 'deduction') {
-                    $ytdDeductions[] = $row;
-                } elseif ($rule->component_type === 'earning') {
-                    $ytdEarnings[] = $row;
-                }
-            }
         }
 
         array_unshift($employerContributions, ['name' => 'GROSS EARNING', 'amount' => $this->sum($earnings)]);
@@ -299,10 +253,72 @@ class PayslipSnapshotService
             'earnings' => $earnings,
             'deductions' => $deductions,
             'employer_contributions' => $employerContributions,
-            'ytd_earnings' => $ytdEarnings,
-            'ytd_deductions' => $ytdDeductions,
         ];
     }
+
+    private function rollingPaidSummary(PayrollPayslip $payslip, array $currentEarnings, array $currentDeductions, ?CarbonInterface $from, ?CarbonInterface $to): array
+    {
+        $periodEnd = $to ?? now();
+        $windowStart = $periodEnd->copy()->startOfMonth()->subMonths(11);
+        $periodStart = $from ?? $periodEnd->copy()->startOfMonth();
+        $earningTotals = [];
+        $deductionTotals = [];
+
+        $previousPayslips = PayrollPayslip::query()
+            ->where('employee_id', $payslip->employee_id)
+            ->when($payslip->exists, fn ($query) => $query->where('id', '!=', $payslip->id))
+            ->whereNotNull('calculation_snapshot')
+            ->whereDate('date_to', '>=', $windowStart->toDateString())
+            ->whereDate('date_to', '<', $periodEnd->toDateString())
+            ->orderBy('date_from')
+            ->get();
+
+        foreach ($previousPayslips as $previousPayslip) {
+            $snapshot = $previousPayslip->calculation_snapshot ?? [];
+            $this->addRowsToTotals($earningTotals, $snapshot['earnings'] ?? []);
+            $this->addRowsToTotals($deductionTotals, $snapshot['deductions'] ?? []);
+
+            if ($previousPayslip->date_from && $previousPayslip->date_from->lt($periodStart)) {
+                $periodStart = $previousPayslip->date_from;
+            }
+        }
+
+        $this->addRowsToTotals($earningTotals, $currentEarnings);
+        $this->addRowsToTotals($deductionTotals, $currentDeductions);
+
+        $gross = $this->sum($earningTotals);
+        $deductionTotal = $this->sum($deductionTotals);
+        $netPay = $gross - $deductionTotal;
+
+        return [
+            'heading' => 'Salary Paid From '.$periodStart->format('M/Y').' To '.$periodEnd->format('M/Y'),
+            'earnings' => array_values($earningTotals),
+            'deductions' => array_values($deductionTotals),
+            'totals' => [
+                'gross_earnings' => $gross,
+                'gross_deductions' => $deductionTotal,
+                'net_pay' => $netPay,
+                'net_pay_words' => $this->words->convert($netPay),
+            ],
+        ];
+    }
+
+    private function addRowsToTotals(array &$totals, array $rows): void
+    {
+        foreach ($rows as $row) {
+            $name = $row['name'] ?? null;
+            if (! $name) {
+                continue;
+            }
+
+            if (! isset($totals[$name])) {
+                $totals[$name] = ['name' => $name, 'amount' => 0.0];
+            }
+
+            $totals[$name]['amount'] = round($totals[$name]['amount'] + (float) ($row['amount'] ?? 0), 2);
+        }
+    }
+
     private function salaryStructure(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to): ?PayrollSalaryStructure
     {
         $contract = PayrollContract::query()
@@ -334,6 +350,7 @@ class PayslipSnapshotService
             ->orderBy('id')
             ->first();
     }
+
     private function calculateRuleAmount(PayrollSalaryRule $rule, array $amountsByCode): float
     {
         if ($rule->calculation_type === 'percentage') {
@@ -342,18 +359,6 @@ class PayslipSnapshotService
         }
 
         return round((float) $rule->fixed_amount, 2);
-    }
-
-    private function financialYearMonths(?CarbonInterface $from, ?CarbonInterface $to): int
-    {
-        if (! $to) {
-            return 1;
-        }
-
-        $start = $to->copy()->month < 4 ? $to->copy()->subYear()->month(4)->startOfMonth() : $to->copy()->month(4)->startOfMonth();
-        $end = ($from ?? $to)->copy()->startOfMonth();
-
-        return max(1, $start->diffInMonths($end) + 1);
     }
 
     private function sum(array $rows): float

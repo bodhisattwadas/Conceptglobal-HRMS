@@ -101,6 +101,18 @@
         @endforeach
     </table>
 
+
+    <table class="section">
+        <tr class="heading"><td colspan="4">{{ $slip['period']['fy_heading'] ?? '' }}</td></tr>
+        <tr class="bold center"><td>Earnings</td><td>Amount Rs.</td><td>Deductions</td><td>Amount Rs.</td></tr>
+        @php($rows = max(count($slip['ytd_earnings'] ?? []), count($slip['ytd_deductions'] ?? [])))
+        @for($i = 0; $i < $rows; $i++)
+            <tr><td>{{ $slip['ytd_earnings'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['ytd_earnings'][$i]) ? number_format($slip['ytd_earnings'][$i]['amount'], 2) : '' }}</td><td>{{ $slip['ytd_deductions'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['ytd_deductions'][$i]) ? number_format($slip['ytd_deductions'][$i]['amount'], 2) : '' }}</td></tr>
+        @endfor
+        <tr class="bold"><td>Gross Earnings</td><td class="amount">{{ number_format($slip['ytd_totals']['gross_earnings'] ?? 0, 2) }}</td><td>Gross Deductions</td><td class="amount">{{ number_format($slip['ytd_totals']['gross_deductions'] ?? 0, 2) }}</td></tr>
+        <tr class="bold"><td colspan="2">Net Pay</td><td colspan="2" class="amount">{{ number_format($slip['ytd_totals']['net_pay'] ?? 0, 2) }}</td></tr>
+        <tr class="bold"><td colspan="4">In Words : Rs. {{ $slip['ytd_totals']['net_pay_words'] ?? '' }}</td></tr>
+    </table>
     <div class="notice">{{ $slip['footer'] ?? 'This is a computer generated payslip, does not require signature.' }}</div>
 </body>
 </html>
