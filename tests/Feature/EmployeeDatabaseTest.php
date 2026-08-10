@@ -226,6 +226,35 @@ class EmployeeDatabaseTest extends TestCase
         $this->assertSame('DEMO-STD', $info['salary_structure_reference']);
         $this->assertSame(['Total Paid Days' => 28], $info['payroll_attendance']);
     }
-}
 
+    public function test_employee_can_be_deleted_by_admin(): void
+    {
+        Storage::fake('public');
+        $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
+
+        Storage::disk('public')->put('employees/Delete-Me-99/cv/cv.pdf', 'cv');
+        Storage::disk('public')->put('employees/Delete-Me-99/related-documents/doc.pdf', 'doc');
+
+        $user = User::factory()->create(['email' => 'delete-me@example.test']);
+        $employee = Employee::create([
+            'user_id' => $user->id,
+            'first_name' => 'Delete',
+            'last_name' => 'Me',
+            'email' => 'delete-me@example.test',
+            'cv_file_path' => 'employees/Delete-Me-99/cv/cv.pdf',
+            'related_document_paths' => [
+                ['path' => 'employees/Delete-Me-99/related-documents/doc.pdf'],
+            ],
+        ]);
+
+        $this->delete(route('employees.destroy', $employee))
+            ->assertRedirect(route('employees.index'))
+            ->assertSessionHas('status', 'Employee deleted.');
+
+        $this->assertDatabaseMissing('employees', ['id' => $employee->id]);
+        $this->assertDatabaseMissing('users', ['id' => $user->id]);
+        Storage::disk('public')->assertMissing('employees/Delete-Me-99/cv/cv.pdf');
+        Storage::disk('public')->assertMissing('employees/Delete-Me-99/related-documents/doc.pdf');
+    }
+}
 

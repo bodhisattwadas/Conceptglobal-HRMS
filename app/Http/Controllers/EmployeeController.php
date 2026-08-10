@@ -284,6 +284,20 @@ class EmployeeController extends Controller
         return redirect()->route('employees.index')->with('status', 'Employee updated.');
     }
 
+    public function destroy(Employee $employee): RedirectResponse
+    {
+        $employee->load('user');
+        $user = $employee->user;
+
+        $this->deleteEmployeeFiles($employee);
+        $employee->delete();
+
+        if ($user) {
+            $user->delete();
+        }
+
+        return redirect()->route('employees.index')->with('status', 'Employee deleted.');
+    }
     public function archive(Employee $employee): RedirectResponse
     {
         $employee->update(['is_active' => false]);
@@ -539,6 +553,23 @@ class EmployeeController extends Controller
         }
     }
 
+    private function deleteEmployeeFiles(Employee $employee): void
+    {
+        $this->deleteStoredPublicFile($employee->profile_photo_url);
+
+        if ($employee->cv_file_path) {
+            Storage::disk('public')->delete($employee->cv_file_path);
+        }
+
+        foreach ($employee->related_document_paths ?? [] as $document) {
+            $path = is_array($document) ? ($document['path'] ?? null) : $document;
+            if ($path) {
+                Storage::disk('public')->delete($path);
+            }
+        }
+
+        Storage::disk('public')->deleteDirectory($this->employeeFolder($employee));
+    }
     private function employeeFolder(Employee $employee): string
     {
         $name = trim($employee->full_name) !== '' ? $employee->full_name : 'Employee';
@@ -616,6 +647,4 @@ class EmployeeController extends Controller
         return redirect()->route('employees.index')->with('status', 'Bulk action completed.');
     }
 }
-
-
 

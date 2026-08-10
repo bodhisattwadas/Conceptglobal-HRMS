@@ -72,7 +72,7 @@ Route::post('/loans/{loan}/submit', [LoanController::class, 'submit'])->name('lo
 Route::post('/loans/{loan}/approve', [LoanController::class, 'approve'])->name('loans.approve');
 Route::post('/loans/{loan}/refuse', [LoanController::class, 'refuse'])->name('loans.refuse');
 Route::post('/loans/{loan}/cancel', [LoanController::class, 'cancel'])->name('loans.cancel');
-Route::resource('employees', EmployeeController::class)->except(['destroy']);
+Route::resource('employees', EmployeeController::class);
 
 Route::get('/leaves/types', [LeaveController::class, 'types'])->name('leaves.types');
 Route::get('/leaves/types/create', [LeaveController::class, 'createType'])->name('leaves.types.create');

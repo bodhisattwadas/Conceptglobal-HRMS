@@ -13,9 +13,14 @@
 
     <div class="odoo-form-title">Employees / {{ $employee->full_name }}</div>
     <div class="odoo-actionbar">
-        <div>
+        <div class="odoo-actions-left">
             <a href="{{ route('employees.edit', $employee) }}" class="odoo-primary">Edit</a>
             <a href="{{ route('employees.create') }}" class="odoo-secondary">Create</a>
+            <form method="post" action="{{ route('employees.destroy', $employee) }}" class="d-inline" onsubmit="return confirm('Delete this employee permanently? This cannot be undone.');">
+                @csrf
+                @method('delete')
+                <button class="odoo-danger" type="submit">Delete</button>
+            </form>
         </div>
         <div class="odoo-record-pager">
             <span>{{ $employee->id }} / {{ \App\Models\Employee::count() }}</span>
@@ -220,7 +225,8 @@
             grid-template-columns: 1fr auto 1fr;
             padding: 5px 14px 10px;
         }
-        .odoo-primary, .odoo-secondary {
+        .odoo-actions-left { align-items: center; display: flex; gap: 6px; }
+        .odoo-primary, .odoo-secondary, .odoo-danger {
             background: #7e57a3;
             border: 1px solid #7e57a3;
             color: #fff;
@@ -230,6 +236,8 @@
             text-decoration: none;
         }
         .odoo-secondary { background: #fff; border-color: #d8dde6; color: #111827; }
+        .odoo-danger { background: #fff; border-color: #dc3545; color: #b02a37; }
+        .odoo-danger:hover { background: #dc3545; color: #fff; }
         .odoo-record-pager { align-items: center; display: flex; gap: 14px; justify-content: flex-end; }
         .odoo-record-pager a { color: #111827; font-size: 22px; }
         .odoo-pattern-page {
@@ -259,3 +267,4 @@
         }
     </style>
 @endpush
+
