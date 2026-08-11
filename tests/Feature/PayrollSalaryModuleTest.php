@@ -5,6 +5,9 @@ namespace Tests\Feature;
 use App\Models\Employee;
 use App\Models\Company;
 use App\Models\EmployeeWorkInformation;
+use App\Models\LeaveRequest;
+use App\Models\LeaveSetting;
+use App\Models\LeaveType;
 use App\Models\PayrollPayslip;
 use App\Models\PayrollPayslipBatch;
 use App\Models\PayrollContract;
@@ -314,6 +317,71 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertEquals(37550.00, $snapshot['ytd_totals']['net_pay']);
         $this->assertEquals(23750.00, $snapshot['ytd_earnings'][0]['amount']);
         $this->assertEquals(11875.00, $snapshot['ytd_earnings'][1]['amount']);
+    }
+
+    public function test_payslip_leave_summary_uses_employee_entitlement_and_approved_paid_leaves(): void
+    {
+        LeaveSetting::create(['annual_leave_days' => 12, 'approval_required' => true]);
+
+        $employee = Employee::create([
+            'first_name' => 'Payslip',
+            'last_name' => 'Leave',
+            'email' => 'payslip.leave@example.test',
+            'is_active' => true,
+            'additional_info' => ['annual_leave_days' => 7],
+        ]);
+        $leaveType = LeaveType::create(['name' => 'Medical', 'is_paid' => true]);
+        $unpaidType = LeaveType::create(['name' => 'Bereavement', 'is_paid' => false]);
+
+        LeaveRequest::create([
+            'employee_id' => $employee->id,
+            'leave_type_id' => $leaveType->id,
+            'from_date' => '2026-07-08',
+            'to_date' => '2026-07-09',
+            'duration_days' => 2,
+            'duration_hours' => 16,
+            'remaining_legal_leaves' => 5,
+            'status' => 'approved',
+        ]);
+        LeaveRequest::create([
+            'employee_id' => $employee->id,
+            'leave_type_id' => $leaveType->id,
+            'from_date' => '2026-08-12',
+            'to_date' => '2026-08-13',
+            'duration_days' => 2,
+            'duration_hours' => 16,
+            'remaining_legal_leaves' => 3,
+            'status' => 'approved',
+        ]);
+        LeaveRequest::create([
+            'employee_id' => $employee->id,
+            'leave_type_id' => $unpaidType->id,
+            'from_date' => '2026-08-14',
+            'to_date' => '2026-08-14',
+            'duration_days' => 1,
+            'duration_hours' => 8,
+            'remaining_legal_leaves' => 3,
+            'status' => 'approved',
+        ]);
+
+        $payslip = PayrollPayslip::create([
+            'employee_id' => $employee->id,
+            'reference' => 'LEAVE-SLIP',
+            'name' => 'Leave salary slip',
+            'date_from' => '2026-08-01',
+            'date_to' => '2026-08-31',
+            'status' => 'computed',
+        ]);
+
+        app(PayslipSnapshotService::class)->persist($payslip);
+        $leaveRow = $payslip->fresh()->calculation_snapshot['leave_rows'][0];
+
+        $this->assertSame('PL', $leaveRow['type']);
+        $this->assertEquals(7.00, $leaveRow['eligible']);
+        $this->assertEquals(2.00, $leaveRow['previous_used']);
+        $this->assertEquals(2.00, $leaveRow['availed']);
+        $this->assertEquals(4.00, $leaveRow['total_availed']);
+        $this->assertEquals(3.00, $leaveRow['closing_balance']);
     }
 }
 

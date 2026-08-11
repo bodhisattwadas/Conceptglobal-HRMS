@@ -3,6 +3,8 @@
 namespace App\Services\Payroll;
 
 use App\Models\Employee;
+use App\Models\LeaveRequest;
+use App\Models\LeaveSetting;
 use App\Models\PayrollContract;
 use App\Models\PayrollPayslip;
 use App\Models\PayrollSalaryRule;
@@ -43,7 +45,7 @@ class PayslipSnapshotService
                 'fy_heading' => $rollingPaid['heading'],
             ],
             'attendance' => $this->attendance($employee),
-            'leave_rows' => $this->leaveRows($employee),
+            'leave_rows' => $this->leaveRows($employee, $from, $to),
             'earnings' => $earnings,
             'deductions' => $deductions,
             'employer_contributions' => $employer,
@@ -142,11 +144,66 @@ class PayslipSnapshotService
         ];
     }
 
-    private function leaveRows(Employee $employee): array
+    private function leaveRows(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to): array
     {
-        return $employee->additional_info['payroll_leave_rows'] ?? [
-            ['type' => 'PL', 'eligible' => 24, 'carried_forward' => 0, 'availed' => 1, 'previous_used' => 5, 'total_availed' => 6, 'closing_balance' => 18],
+        $entitlement = $this->annualLeaveEntitlement($employee);
+        $carriedForward = (float) ($employee->additional_info['payroll_carried_forward_leaves'] ?? 0);
+
+        if (! $from || ! $to) {
+            return [
+                ['type' => 'PL', 'eligible' => $entitlement, 'carried_forward' => $carriedForward, 'availed' => 0, 'previous_used' => 0, 'total_availed' => 0, 'closing_balance' => $entitlement + $carriedForward],
+            ];
+        }
+
+        $leaveYearStart = $from->month >= 4
+            ? $from->copy()->startOfYear()->month(4)->day(1)->startOfDay()
+            : $from->copy()->subYear()->startOfYear()->month(4)->day(1)->startOfDay();
+
+        $periodStart = $from->copy()->startOfDay();
+        $periodEnd = $to->copy()->endOfDay();
+
+        $approvedPaidLeaves = LeaveRequest::query()
+            ->where('employee_id', $employee->id)
+            ->where('status', 'approved')
+            ->whereHas('leaveType', fn ($query) => $query->where('is_paid', true));
+
+        $previousUsed = (clone $approvedPaidLeaves)
+            ->whereDate('from_date', '>=', $leaveYearStart->toDateString())
+            ->whereDate('from_date', '<', $periodStart->toDateString())
+            ->sum('duration_days');
+
+        $availed = (clone $approvedPaidLeaves)
+            ->whereDate('from_date', '>=', $periodStart->toDateString())
+            ->whereDate('from_date', '<=', $periodEnd->toDateString())
+            ->sum('duration_days');
+
+        $totalAvailed = (float) $previousUsed + (float) $availed;
+
+        return [
+            [
+                'type' => 'PL',
+                'eligible' => $entitlement,
+                'carried_forward' => $carriedForward,
+                'availed' => (float) $availed,
+                'previous_used' => (float) $previousUsed,
+                'total_availed' => $totalAvailed,
+                'closing_balance' => max(0, round($entitlement + $carriedForward - $totalAvailed, 2)),
+            ],
         ];
+    }
+
+    private function annualLeaveEntitlement(Employee $employee): float
+    {
+        $employeeEntitlement = $employee->additional_info['annual_leave_days'] ?? null;
+
+        if ($employeeEntitlement !== null && $employeeEntitlement !== '') {
+            return (float) $employeeEntitlement;
+        }
+
+        return (float) LeaveSetting::firstOrCreate([], [
+            'annual_leave_days' => 12,
+            'approval_required' => true,
+        ])->annual_leave_days;
     }
 
     private function components(Employee $employee, string $key, array $defaults): array
