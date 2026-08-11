@@ -91,12 +91,22 @@ class LeaveController extends Controller
             ->paginate(20)
             ->withQueryString();
 
+        $requests->getCollection()->transform(function (LeaveRequest $leaveRequest) use ($year): LeaveRequest {
+            $remaining = $leaveRequest->employee
+                ? $this->employeeBalanceRow($leaveRequest->employee, $year)['remaining']
+                : 0;
+
+            $leaveRequest->setAttribute('current_remaining_leave_days', $remaining);
+
+            return $leaveRequest;
+        });
+
         return view('leaves.requests', [
             'requests' => $requests,
             'status' => $status,
             'year' => $year,
             'settings' => $this->leaveSettings(),
-            'summary' => $this->leaveSummary($year),
+            'summary' => $this->leaveRequestSummary($year, $status),
         ]);
     }
 
@@ -126,8 +136,14 @@ class LeaveController extends Controller
 
     public function createRequest(): View
     {
+        $year = (int) request()->integer('year', now()->year);
+        $employees = Employee::active()->orderBy('first_name')->get();
+
         return view('leaves.create-request', [
-            'employees' => Employee::active()->orderBy('first_name')->get(),
+            'employees' => $employees,
+            'employeeBalances' => $employees->mapWithKeys(fn (Employee $employee) => [$employee->id => $this->employeeBalanceRow($employee, $year)]),
+            'selectedEmployeeId' => (int) request()->integer('employee_id', $employees->first()?->id),
+            'year' => $year,
             'types' => LeaveType::orderBy('name')->get(),
             'companies' => Company::orderBy('name')->get(),
             'settings' => $this->leaveSettings(),
@@ -301,8 +317,14 @@ class LeaveController extends Controller
         return $from->diffInDays($to) + 1;
     }
 
-    private function annualEntitlement(): float
+    private function annualEntitlement(Employee $employee): float
     {
+        $employeeEntitlement = $employee->additional_info['annual_leave_days'] ?? null;
+
+        if ($employeeEntitlement !== null && $employeeEntitlement !== '') {
+            return (float) $employeeEntitlement;
+        }
+
         return (float) $this->leaveSettings()->annual_leave_days;
     }
 
@@ -319,13 +341,13 @@ class LeaveController extends Controller
 
     private function remainingLeaveDays(Employee $employee, int $year, ?LeaveRequest $excluding = null): float
     {
-        return max(0, round($this->annualEntitlement() - $this->usedLeaveDays($employee, $year, $excluding), 2));
+        return max(0, round($this->annualEntitlement($employee) - $this->usedLeaveDays($employee, $year, $excluding), 2));
     }
 
     private function employeeBalanceRow(Employee $employee, int $year, ?LeaveRequest $excluding = null): array
     {
         $used = $this->usedLeaveDays($employee, $year, $excluding);
-        $entitlement = $this->annualEntitlement();
+        $entitlement = $this->annualEntitlement($employee);
 
         return [
             'employee' => $employee,
@@ -336,12 +358,46 @@ class LeaveController extends Controller
         ];
     }
 
+    private function leaveRequestSummary(int $year, string $status = ''): array
+    {
+        $requests = LeaveRequest::with('employee', 'leaveType')
+            ->when($status !== '', fn ($query) => $query->where('status', $status))
+            ->whereYear('from_date', $year)
+            ->get();
+
+        $employees = $requests
+            ->pluck('employee')
+            ->filter()
+            ->unique('id')
+            ->values();
+
+        if ($employees->isEmpty()) {
+            $employees = Employee::active()->get();
+        }
+
+        $balances = $employees->map(fn (Employee $employee) => $this->employeeBalanceRow($employee, $year));
+
+        return [
+            'year' => $year,
+            'allowance_label' => $employees->count() === 1 ? 'Allowance' : 'Total Allowance',
+            'allowance_days' => $balances->sum(fn (array $balance) => (float) $balance['entitlement']),
+            'remaining_days' => $balances->sum(fn (array $balance) => (float) $balance['remaining']),
+            'requested' => $requests->count(),
+            'to_approve' => $requests->where('status', 'to_approve')->count(),
+            'approved' => $requests->where('status', 'approved')->count(),
+            'refused' => $requests->where('status', 'refused')->count(),
+            'approved_days' => $requests
+                ->filter(fn (LeaveRequest $request) => $request->status === 'approved' && $request->leaveType?->is_paid)
+                ->sum(fn (LeaveRequest $request) => (float) $request->duration_days),
+        ];
+    }
     private function leaveSummary(int $year): array
     {
         $requests = LeaveRequest::with('leaveType')->whereYear('from_date', $year)->get();
 
         return [
             'year' => $year,
+            'allowance_days' => Employee::active()->get()->sum(fn (Employee $employee) => $this->annualEntitlement($employee)),
             'requested' => $requests->count(),
             'to_approve' => $requests->where('status', 'to_approve')->count(),
             'approved' => $requests->where('status', 'approved')->count(),

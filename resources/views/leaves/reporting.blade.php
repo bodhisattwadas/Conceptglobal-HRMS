@@ -14,7 +14,7 @@
     <section class="leave-report-shell">
         <div class="leave-metrics">
             <div><span>Year</span><strong>{{ $year }}</strong></div>
-            <div><span>Allowance</span><strong>{{ number_format((float) $settings->annual_leave_days, 2) }}</strong></div>
+            <div><span>Allowance</span><strong>{{ number_format((float) ($summary['allowance_days'] ?? $settings->annual_leave_days), 2) }}</strong></div>
             <div><span>Requests</span><strong>{{ $summary['requested'] }}</strong></div>
             <div><span>Pending</span><strong>{{ $summary['to_approve'] }}</strong></div>
             <div><span>Approved</span><strong>{{ $summary['approved'] }}</strong></div>
@@ -94,3 +94,4 @@
         @media (max-width: 760px) { .leave-metrics { grid-template-columns: 1fr; } }
     </style>
 @endpush
+

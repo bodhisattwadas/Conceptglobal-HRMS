@@ -210,6 +210,7 @@ class EmployeeDatabaseTest extends TestCase
             'permanent_address' => 'Permanent payslip address',
             'employee_category' => 'Consultant',
             'salary_structure_reference' => 'DEMO-STD',
+            'annual_leave_days' => 6,
         ])->assertRedirect(route('employees.index'));
 
         $info = $employee->fresh()->additional_info;
@@ -224,6 +225,7 @@ class EmployeeDatabaseTest extends TestCase
         $this->assertSame('Permanent payslip address', $info['permanent_address']);
         $this->assertSame('Consultant', $info['employee_category']);
         $this->assertSame('DEMO-STD', $info['salary_structure_reference']);
+        $this->assertSame(6, (int) $info['annual_leave_days']);
         $this->assertSame(['Total Paid Days' => 28], $info['payroll_attendance']);
     }
 

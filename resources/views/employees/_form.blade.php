@@ -289,6 +289,11 @@
         <div class="form-text">Leave blank to keep the current password.</div>
     </div>
     <div class="col-md-4">
+        <label class="form-label">Annual Paid Leaves</label>
+        <input name="annual_leave_days" type="number" step="0.01" min="0" max="365" value="{{ old('annual_leave_days', $payrollInfo['annual_leave_days'] ?? $defaultAnnualLeaveDays ?? 12) }}" class="form-control">
+        <div class="form-text">Employee-specific yearly leave entitlement. Edit this for mid-year joiners.</div>
+    </div>
+    <div class="col-md-4">
         <label class="form-label">Confirm Login Password</label>
         <input name="login_password_confirmation" type="password" class="form-control" autocomplete="new-password" placeholder="Confirm new password">
     </div>
@@ -546,7 +551,4 @@
         });
     </script>
 @endpush
-
-
-
 

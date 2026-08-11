@@ -9,6 +9,7 @@ use App\Models\Employee;
 use App\Models\EmployeeBankDetail;
 use App\Models\EmployeeWorkInformation;
 use App\Models\JobPosition;
+use App\Models\LeaveSetting;
 use App\Models\PayrollSalaryStructure;
 use App\Models\MasterSetting;
 use App\Models\User;
@@ -321,6 +322,7 @@ class EmployeeController extends Controller
             'managers' => Employee::where('is_active', true)->orderBy('first_name')->get(),
             'documentTypes' => $this->documentTypes(),
             'salaryStructures' => PayrollSalaryStructure::orderBy('name')->get(),
+            'defaultAnnualLeaveDays' => LeaveSetting::firstOrCreate([], ['annual_leave_days' => 12, 'approval_required' => true])->annual_leave_days,
             'employeeCategories' => ['Permanent', 'Probation', 'Contract', 'Consultant', 'Intern', 'Part-time'],
             'timezones' => [
                 'Asia/Kolkata',
@@ -404,6 +406,7 @@ class EmployeeController extends Controller
             'permanent_address' => ['nullable', 'string'],
             'employee_category' => ['nullable', 'string', 'max:80'],
             'salary_structure_reference' => ['nullable', 'string', 'max:40'],
+            'annual_leave_days' => ['nullable', 'numeric', 'min:0', 'max:365'],
             'access_level' => ['nullable', 'in:employee,super_admin'],
             'login_password' => ['nullable', 'string', 'min:8', 'confirmed'],
             'module_permissions' => ['nullable', 'array'],
@@ -421,6 +424,7 @@ class EmployeeController extends Controller
             'permanent_address' => $data['permanent_address'] ?? null,
             'employee_category' => $data['employee_category'] ?? null,
             'salary_structure_reference' => $data['salary_structure_reference'] ?? null,
+            'annual_leave_days' => $data['annual_leave_days'] ?? null,
         ], fn ($value) => $value !== null));
         return [
             'employee' => [

@@ -21,9 +21,9 @@
             <a href="{{ route('leaves.requests.create') }}" class="btn btn-oh">Create</a>
         </div>
         <div class="leave-summary-pills">
-            <span>Allowance: {{ number_format((float) $settings->annual_leave_days, 2) }} days/year</span>
-            <span>Pending: {{ $summary['to_approve'] }}</span>
-            <span>Approved Days: {{ number_format((float) $summary['approved_days'], 2) }}</span>
+            <span>Pending Requests: {{ $summary['to_approve'] }}</span>
+            <span>Approved Requests: {{ $summary['approved'] }}</span>
+            <span>Rejected Requests: {{ $summary['refused'] }}</span>
         </div>
         <div class="text-end small text-secondary">{{ $requests->firstItem() ?? 0 }}-{{ $requests->lastItem() ?? 0 }} / {{ $requests->total() }}</div>
     </div>
@@ -46,7 +46,7 @@
                 <td>{{ $request->leaveType->name }}</td>
                 <td>{{ $request->from_date->format('d/m/Y') }} - {{ $request->to_date->format('d/m/Y') }}</td>
                 <td class="text-end">{{ number_format((float) $request->duration_days, 2) }} Days</td>
-                <td class="text-end">{{ number_format((float) $request->remaining_legal_leaves, 2) }}</td>
+                <td class="text-end">{{ number_format((float) $request->current_remaining_leave_days, 2) }}</td>
                 <td><span class="leave-status {{ $request->status }}">{{ ucfirst(str_replace('_', ' ', $request->status)) }}</span></td>
                 <td>
                     @if($request->status === 'to_approve')
@@ -83,5 +83,4 @@
         .leave-status.refused { background: #dc2626; }
     </style>
 @endpush
-
 
