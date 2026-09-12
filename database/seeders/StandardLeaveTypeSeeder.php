@@ -18,7 +18,7 @@ class StandardLeaveTypeSeeder extends Seeder
     }
 
     /**
-     * @return array<int, array{name: string, approval: string, color: string, is_paid: bool, default_days: float}>
+     * @return array<int, array<string, mixed>>
      */
     private function standardTypes(): array
     {
@@ -31,7 +31,7 @@ class StandardLeaveTypeSeeder extends Seeder
             ['name' => 'Maternity Leave', 'approval' => 'By Employee Manager and Time Off Officer', 'color' => '#d946ef', 'is_paid' => false, 'default_days' => 0],
             ['name' => 'Paternity Leave', 'approval' => 'By Employee Manager and Time Off Officer', 'color' => '#0ea5e9', 'is_paid' => false, 'default_days' => 0],
             ['name' => 'Bereavement Leave', 'approval' => 'By Employee Manager', 'color' => '#344054', 'is_paid' => false, 'default_days' => 0],
-            ['name' => 'Work From Home', 'approval' => 'By Employee Manager', 'color' => '#f59e0b', 'is_paid' => false, 'default_days' => 0],
+            ['code' => LeaveType::WORK_FROM_HOME_CODE, 'name' => 'Work From Home', 'approval' => 'By Employee Manager', 'color' => '#f59e0b', 'is_paid' => false, 'default_days' => 0],
         ];
     }
 }

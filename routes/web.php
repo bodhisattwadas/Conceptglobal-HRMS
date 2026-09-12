@@ -12,6 +12,7 @@ use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\PayrollController;
 use App\Http\Controllers\ProjectTaskController;
 use App\Http\Controllers\TimesheetController;
+use App\Http\Controllers\WorkFromHomeController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('guest')->group(function (): void {
@@ -147,5 +148,25 @@ Route::prefix('timesheets')->name('timesheets.')->group(function (): void {
 });
 
     Route::get('/projects/tasks/{task}', [ProjectTaskController::class, 'show'])->name('projects.tasks.show');
+});
+
+Route::middleware('auth')->prefix('work-from-home')->name('work-from-home.')->group(function (): void {
+    Route::get('/requests', [WorkFromHomeController::class, 'requests'])->name('requests');
+    Route::get('/my-requests', [WorkFromHomeController::class, 'myRequests'])->name('my-requests');
+    Route::get('/approvals', [WorkFromHomeController::class, 'approvals'])->name('approvals');
+    Route::get('/reporting', [WorkFromHomeController::class, 'reporting'])->name('reporting');
+    Route::get('/reporting/export', [WorkFromHomeController::class, 'export'])->name('reporting.export');
+    Route::get('/requests/create', [WorkFromHomeController::class, 'create'])->name('requests.create');
+    Route::post('/requests', [WorkFromHomeController::class, 'store'])->name('requests.store');
+    Route::get('/requests/{leaveRequest}', [WorkFromHomeController::class, 'show'])->name('requests.show');
+    Route::get('/requests/{leaveRequest}/edit', [WorkFromHomeController::class, 'edit'])->name('requests.edit');
+    Route::put('/requests/{leaveRequest}', [WorkFromHomeController::class, 'update'])->name('requests.update');
+    Route::delete('/requests/{leaveRequest}', [WorkFromHomeController::class, 'destroy'])->name('requests.destroy');
+    Route::post('/requests/{leaveRequest}/submit', [WorkFromHomeController::class, 'submit'])->name('requests.submit');
+    Route::post('/requests/{leaveRequest}/withdraw', [WorkFromHomeController::class, 'withdraw'])->name('requests.withdraw');
+    Route::post('/requests/{leaveRequest}/cancel', [WorkFromHomeController::class, 'cancel'])->name('requests.cancel');
+    Route::patch('/approvals/{leaveRequest}/approve', [WorkFromHomeController::class, 'approve'])->name('approvals.approve');
+    Route::patch('/approvals/{leaveRequest}/refuse', [WorkFromHomeController::class, 'refuse'])->name('approvals.refuse');
+    Route::patch('/approvals/{leaveRequest}/draft', [WorkFromHomeController::class, 'markDraft'])->name('approvals.draft');
 });
 

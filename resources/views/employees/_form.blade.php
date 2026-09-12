@@ -304,6 +304,11 @@
                 'payroll.view' => 'Payroll View',
                 'payroll.manage' => 'Payroll Manage',
                 'payroll.approve' => 'Payroll Approve',
+                'wfh.request' => 'WFH Request',
+                'wfh.team.view' => 'WFH Team View',
+                'wfh.approve' => 'WFH Approve',
+                'wfh.manage' => 'WFH Manage',
+                'wfh.report' => 'WFH Reporting',
             ] as $permission => $label)
                 <label class="form-check-label">
                     <input type="checkbox" class="form-check-input" name="module_permissions[]" value="{{ $permission }}" @checked(in_array($permission, $modulePermissions ?? [], true))>

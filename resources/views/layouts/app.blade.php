@@ -178,6 +178,10 @@
                     <i class="bi bi-briefcase"></i>
                     Leave
                 </a>
+                <a href="{{ route('work-from-home.requests') }}" @class(['active' => request()->routeIs('work-from-home.*')])>
+                    <i class="bi bi-house-check"></i>
+                    Work From Home
+                </a>
                 <a href="{{ route('loans.index') }}" @class(['active' => request()->routeIs('loans.*')])>
                     <i class="bi bi-cash-coin"></i>
                     Loans
@@ -195,6 +199,12 @@
                     <i class="bi bi-speedometer2"></i>
                     My Dashboard
                 </a>
+                @if(auth()->user()?->hasAnyModulePermission(['wfh.request', 'wfh.team.view', 'wfh.approve', 'wfh.manage', 'wfh.report']))
+                    <a href="{{ auth()->user()->hasModulePermission('wfh.request') ? route('work-from-home.my-requests') : route('work-from-home.requests') }}" @class(['active' => request()->routeIs('work-from-home.*')])>
+                        <i class="bi bi-house-check"></i>
+                        Work From Home
+                    </a>
+                @endif
             @endif
             <form method="post" action="{{ route('logout') }}" class="mt-2">
                 @csrf

@@ -166,5 +166,101 @@ class AttendanceLeaveTest extends TestCase
             ->assertSee('Total Days:')
             ->assertSee('data-date-range-total', false);
     }
+
+    public function test_work_from_home_request_uses_leave_approval_flow_without_consuming_leave_balance(): void
+    {
+        $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
+
+        LeaveSetting::create([
+            'annual_leave_days' => 12,
+            'approval_required' => true,
+        ]);
+        $employee = Employee::create([
+            'first_name' => 'Remote',
+            'last_name' => 'Worker',
+            'email' => 'remote-worker@example.test',
+            'is_active' => true,
+        ]);
+        $leaveType = LeaveType::create(['name' => 'Paid Leave', 'is_paid' => true]);
+        LeaveRequest::create([
+            'employee_id' => $employee->id,
+            'leave_type_id' => $leaveType->id,
+            'from_date' => '2026-08-01',
+            'to_date' => '2026-08-02',
+            'duration_days' => 2,
+            'duration_hours' => 16,
+            'remaining_legal_leaves' => 10,
+            'status' => 'approved',
+        ]);
+
+        $response = $this->post(route('work-from-home.requests.store'), [
+            'employee_id' => $employee->id,
+            'from_date' => '2026-08-10',
+            'to_date' => '2026-08-12',
+            'description' => 'Client calls from home.',
+        ]);
+
+        $workFromHome = LeaveRequest::whereHas('leaveType', fn ($query) => $query->where('name', 'Work From Home'))->firstOrFail();
+        $response->assertRedirect(route('work-from-home.requests.show', $workFromHome));
+
+        $this->assertSame('to_approve', $workFromHome->status);
+        $this->assertSame('3.00', $workFromHome->duration_days);
+        $this->assertSame('0.00', $workFromHome->remaining_legal_leaves);
+
+        $this->patch(route('work-from-home.approvals.approve', $workFromHome))
+            ->assertSessionHas('status', 'Work from home request approved.');
+
+        $this->assertDatabaseHas('leave_requests', [
+            'id' => $workFromHome->id,
+            'status' => 'approved',
+            'remaining_legal_leaves' => 0,
+        ]);
+
+        $this->get(route('leaves.requests.create', ['year' => 2026, 'employee_id' => $employee->id]))
+            ->assertOk()
+            ->assertSee('Remaining:')
+            ->assertSee('10.00');
+    }
+
+    public function test_work_from_home_requests_do_not_show_regular_leave_requests(): void
+    {
+        $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
+
+        $employee = Employee::create([
+            'first_name' => 'Filter',
+            'last_name' => 'User',
+            'email' => 'filter-user@example.test',
+            'is_active' => true,
+        ]);
+        $paidLeave = LeaveType::create(['name' => 'Paid Leave', 'is_paid' => true]);
+        $workFromHome = LeaveType::create(['name' => 'Work From Home', 'is_paid' => false]);
+
+        LeaveRequest::create([
+            'employee_id' => $employee->id,
+            'leave_type_id' => $paidLeave->id,
+            'from_date' => '2026-08-01',
+            'to_date' => '2026-08-01',
+            'duration_days' => 1,
+            'duration_hours' => 8,
+            'description' => 'Regular leave',
+            'status' => 'approved',
+        ]);
+        LeaveRequest::create([
+            'employee_id' => $employee->id,
+            'leave_type_id' => $workFromHome->id,
+            'from_date' => '2026-08-02',
+            'to_date' => '2026-08-02',
+            'duration_days' => 1,
+            'duration_hours' => 8,
+            'description' => 'WFH day',
+            'status' => 'to_approve',
+        ]);
+
+        $this->get(route('work-from-home.requests', ['year' => 2026]))
+            ->assertOk()
+            ->assertSee('Work From Home Requests')
+            ->assertSee('WFH day')
+            ->assertDontSee('Regular leave');
+    }
 }
 

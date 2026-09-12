@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Builder;
 
 #[Fillable([
     'employee_id',
@@ -63,5 +64,29 @@ class LeaveRequest extends Model
     public function pendingWorks(): HasMany
     {
         return $this->hasMany(LeavePendingWork::class);
+    }
+
+    public function workFromHomeStatusLogs(): HasMany
+    {
+        return $this->hasMany(WorkFromHomeStatusLog::class);
+    }
+
+    public function scopeWorkFromHome(Builder $query): Builder
+    {
+        return $query->whereHas('leaveType', fn (Builder $query) => $query
+            ->where('code', LeaveType::WORK_FROM_HOME_CODE)
+            ->orWhere(fn (Builder $query) => $query->whereNull('code')->where('name', 'Work From Home')));
+    }
+
+    public function scopeNotWorkFromHome(Builder $query): Builder
+    {
+        return $query->whereHas('leaveType', fn (Builder $query) => $query
+            ->where(fn (Builder $query) => $query->whereNull('code')->where('name', '!=', 'Work From Home'))
+            ->orWhere(fn (Builder $query) => $query->whereNotNull('code')->where('code', '!=', LeaveType::WORK_FROM_HOME_CODE)));
+    }
+
+    public function isWorkFromHome(): bool
+    {
+        return $this->loadMissing('leaveType')->leaveType?->isWorkFromHome() === true;
     }
 }

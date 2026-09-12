@@ -85,6 +85,7 @@ class LeaveController extends Controller
         $year = (int) $request->integer('year', now()->year);
 
         $requests = LeaveRequest::with('employee', 'leaveType', 'company')
+            ->notWorkFromHome()
             ->when($status !== '', fn ($query) => $query->where('status', $status))
             ->whereYear('from_date', $year)
             ->latest()
@@ -120,6 +121,7 @@ class LeaveController extends Controller
         $year = (int) $request->integer('year', now()->year);
         $employees = Employee::active()->orderBy('first_name')->get();
         $approvedRequests = LeaveRequest::with('employee', 'leaveType')
+            ->notWorkFromHome()
             ->where('status', 'approved')
             ->whereYear('from_date', $year)
             ->get();
@@ -144,7 +146,10 @@ class LeaveController extends Controller
             'employeeBalances' => $employees->mapWithKeys(fn (Employee $employee) => [$employee->id => $this->employeeBalanceRow($employee, $year)]),
             'selectedEmployeeId' => (int) request()->integer('employee_id', $employees->first()?->id),
             'year' => $year,
-            'types' => LeaveType::orderBy('name')->get(),
+            'types' => LeaveType::query()
+                ->where(fn ($query) => $query->whereNull('code')->where('name', '!=', 'Work From Home'))
+                ->orWhere(fn ($query) => $query->whereNotNull('code')->where('code', '!=', LeaveType::WORK_FROM_HOME_CODE))
+                ->orderBy('name')->get(),
             'companies' => Company::orderBy('name')->get(),
             'settings' => $this->leaveSettings(),
         ]);
@@ -163,6 +168,11 @@ class LeaveController extends Controller
 
         $employee = Employee::findOrFail($data['employee_id']);
         $leaveType = LeaveType::findOrFail($data['leave_type_id']);
+        if ($leaveType->isWorkFromHome()) {
+            throw ValidationException::withMessages([
+                'leave_type_id' => 'Use the Work From Home module to create this request.',
+            ]);
+        }
         $days = $this->durationDays($data['from_date'], $data['to_date']);
         $year = Carbon::parse($data['from_date'])->year;
         $remaining = $this->remainingLeaveDays($employee, $year);
@@ -193,6 +203,7 @@ class LeaveController extends Controller
 
     public function showRequest(LeaveRequest $leaveRequest): View
     {
+        abort_if($leaveRequest->isWorkFromHome(), 404);
         $leaveRequest->load('employee', 'leaveType', 'company', 'pendingWorks');
         $year = $leaveRequest->from_date->year;
 
@@ -205,6 +216,7 @@ class LeaveController extends Controller
 
     public function approve(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
+        abort_if($leaveRequest->isWorkFromHome(), 404);
         $leaveRequest->load('employee', 'leaveType');
         $year = $leaveRequest->from_date->year;
         $remaining = $this->remainingLeaveDays($leaveRequest->employee, $year, $leaveRequest);
@@ -229,6 +241,7 @@ class LeaveController extends Controller
 
     public function refuse(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
+        abort_if($leaveRequest->isWorkFromHome(), 404);
         $leaveRequest->update([
             'status' => 'refused',
             'refused_at' => now(),
@@ -241,6 +254,7 @@ class LeaveController extends Controller
 
     public function markDraft(LeaveRequest $leaveRequest): RedirectResponse
     {
+        abort_if($leaveRequest->isWorkFromHome(), 404);
         $leaveRequest->update([
             'status' => 'draft',
             'approved_at' => null,
@@ -331,6 +345,7 @@ class LeaveController extends Controller
     private function usedLeaveDays(Employee $employee, int $year, ?LeaveRequest $excluding = null): float
     {
         return (float) LeaveRequest::query()
+            ->notWorkFromHome()
             ->where('employee_id', $employee->id)
             ->where('status', 'approved')
             ->whereYear('from_date', $year)
@@ -361,6 +376,7 @@ class LeaveController extends Controller
     private function leaveRequestSummary(int $year, string $status = ''): array
     {
         $requests = LeaveRequest::with('employee', 'leaveType')
+            ->notWorkFromHome()
             ->when($status !== '', fn ($query) => $query->where('status', $status))
             ->whereYear('from_date', $year)
             ->get();
@@ -393,7 +409,7 @@ class LeaveController extends Controller
     }
     private function leaveSummary(int $year): array
     {
-        $requests = LeaveRequest::with('leaveType')->whereYear('from_date', $year)->get();
+        $requests = LeaveRequest::with('leaveType')->notWorkFromHome()->whereYear('from_date', $year)->get();
 
         return [
             'year' => $year,

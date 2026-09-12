@@ -89,7 +89,7 @@ class EmployeeController extends Controller
         $employeePayload = $data['employee'];
         $this->attachUploads($request, $employeePayload, $employee);
         $employee->update($employeePayload);
-        $this->syncEmployeeUser($employee, $data['access_level'], $data['login_password']);
+        $this->syncEmployeeUser($employee, $data['access_level'], $data['module_permissions'], $data['login_password']);
         EmployeeWorkInformation::create([
             ...$data['work'],
             'employee_id' => $employee->id,
@@ -262,6 +262,7 @@ class EmployeeController extends Controller
         return view('employees.edit', [
             ...$this->formData(),
             'employee' => $employee,
+            'modulePermissions' => $employee->user?->module_permissions ?? [],
         ]);
     }
 
@@ -272,7 +273,7 @@ class EmployeeController extends Controller
         $this->attachUploads($request, $employeePayload, $employee);
 
         $employee->update($employeePayload);
-        $this->syncEmployeeUser($employee, $data['access_level'], $data['login_password']);
+        $this->syncEmployeeUser($employee, $data['access_level'], $data['module_permissions'], $data['login_password']);
         $employee->workInformation()->updateOrCreate(
             ['employee_id' => $employee->id],
             $data['work']
@@ -410,7 +411,7 @@ class EmployeeController extends Controller
             'access_level' => ['nullable', 'in:employee,super_admin'],
             'login_password' => ['nullable', 'string', 'min:8', 'confirmed'],
             'module_permissions' => ['nullable', 'array'],
-            'module_permissions.*' => ['string', 'in:payroll.view,payroll.manage,payroll.approve'],
+            'module_permissions.*' => ['string', 'in:payroll.view,payroll.manage,payroll.approve,wfh.request,wfh.team.view,wfh.approve,wfh.manage,wfh.report'],
         ]);
 
         $additionalInfo = array_replace($employee?->additional_info ?? [], array_filter([
@@ -473,11 +474,12 @@ class EmployeeController extends Controller
                 'branch' => $data['branch'] ?? null,
             ],
             'access_level' => $data['access_level'] ?? 'employee',
+            'module_permissions' => $data['module_permissions'] ?? [],
             'login_password' => $data['login_password'] ?? null,
         ];
     }
 
-    private function syncEmployeeUser(Employee $employee, string $accessLevel, ?string $loginPassword = null): void
+    private function syncEmployeeUser(Employee $employee, string $accessLevel, array $modulePermissions, ?string $loginPassword = null): void
     {
         $user = $employee->user ?: User::firstOrNew(['email' => $employee->email]);
 
@@ -485,6 +487,7 @@ class EmployeeController extends Controller
             'name' => $employee->full_name ?: $employee->email,
             'email' => $employee->email,
             'access_level' => $accessLevel,
+            'module_permissions' => $modulePermissions,
         ]);
 
         if ($loginPassword) {
