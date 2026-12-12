@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AttendanceController;
+use App\Http\Controllers\Auth\PasswordController;
 use App\Http\Controllers\Auth\SessionController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EmployeeController;
@@ -16,24 +17,42 @@ use App\Http\Controllers\PayrollReimbursementController;
 use App\Http\Controllers\ProjectTaskController;
 use App\Http\Controllers\TimesheetController;
 use App\Http\Controllers\WorkFromHomeController;
+use App\Http\Middleware\EnsureActiveEmployee;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [SessionController::class, 'create'])->name('login');
-    Route::post('/login', [SessionController::class, 'store'])->name('login.store');
+    Route::post('/login', [SessionController::class, 'store'])
+        ->middleware('throttle:login')
+        ->name('login.store');
 });
 
-Route::post('/logout', [SessionController::class, 'destroy'])->middleware('auth')->name('logout');
+Route::post('/logout', [SessionController::class, 'destroy'])
+    ->middleware(['auth', EnsureActiveEmployee::class])
+    ->name('logout');
 
-Route::middleware(['auth', 'access:employee'])->prefix('employee')->name('employee.')->group(function (): void {
+Route::middleware(['auth', EnsureActiveEmployee::class])->group(function (): void {
+    Route::get('/account/password', [PasswordController::class, 'edit'])->name('account.password.edit');
+    Route::put('/account/password', [PasswordController::class, 'update'])->name('account.password.update');
+});
+
+Route::middleware(['auth', EnsureActiveEmployee::class, 'access:employee'])->prefix('employee')->name('employee.')->group(function (): void {
     Route::get('/dashboard', [EmployeePortalController::class, 'dashboard'])->name('dashboard');
     Route::get('/profile/edit', [EmployeePortalController::class, 'editProfile'])->name('profile.edit');
     Route::put('/profile', [EmployeePortalController::class, 'updateProfile'])->name('profile.update');
+    Route::get('/cv/download', [EmployeePortalController::class, 'downloadCv'])->name('cv.download');
+    Route::get('/documents/{documentIndex}/download', [EmployeePortalController::class, 'downloadDocument'])
+        ->whereNumber('documentIndex')
+        ->name('documents.download');
+    Route::get('/payslips', [EmployeePortalController::class, 'payslips'])->name('payslips.index');
+    Route::get('/payslips/{payslip}/download', [EmployeePortalController::class, 'downloadPayslip'])
+        ->whereNumber('payslip')
+        ->name('payslips.download');
 });
 
-Route::get('/', DashboardController::class)->middleware('auth')->name('dashboard');
+Route::get('/', DashboardController::class)->middleware(['auth', EnsureActiveEmployee::class])->name('dashboard');
 
-Route::middleware(['auth', 'access:super_admin'])->group(function (): void {
+Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->group(function (): void {
     Route::get('/organization', [OrganizationController::class, 'index'])->name('organization.index');
     Route::post('/organization/companies', [OrganizationController::class, 'storeCompany'])->name('organization.companies.store');
     Route::get('/organization/companies/{company}/edit', [OrganizationController::class, 'editCompany'])->name('organization.companies.edit');
@@ -162,7 +181,7 @@ Route::middleware(['auth', 'access:super_admin'])->group(function (): void {
     Route::get('/projects/tasks/{task}', [ProjectTaskController::class, 'show'])->name('projects.tasks.show');
 });
 
-Route::middleware('auth')->group(function (): void {
+Route::middleware(['auth', EnsureActiveEmployee::class])->group(function (): void {
     Route::prefix('attendance')->name('attendance.')->group(function (): void {
         Route::get('/check', [AttendanceController::class, 'checkInOut'])->name('check');
         Route::post('/toggle', [AttendanceController::class, 'toggle'])->name('toggle');
@@ -235,7 +254,7 @@ Route::middleware('auth')->group(function (): void {
     });
 });
 
-Route::middleware('auth')->prefix('work-from-home')->name('work-from-home.')->group(function (): void {
+Route::middleware(['auth', EnsureActiveEmployee::class])->prefix('work-from-home')->name('work-from-home.')->group(function (): void {
     Route::get('/requests', [WorkFromHomeController::class, 'requests'])->name('requests');
     Route::get('/my-requests', [WorkFromHomeController::class, 'myRequests'])->name('my-requests');
     Route::get('/approvals', [WorkFromHomeController::class, 'approvals'])->name('approvals');

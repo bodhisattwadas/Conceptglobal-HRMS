@@ -10,11 +10,38 @@ use App\Models\PayrollContract;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
 use App\Models\PayrollSetting;
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
 
 class LeaveBalanceService
 {
+    public function financialYearForDate(CarbonInterface $date): int
+    {
+        $localDate = $date->copy()->timezone($this->businessTimezone());
+
+        return $localDate->month >= 4 ? $localDate->year : $localDate->year - 1;
+    }
+
+    /**
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    public function financialYearBounds(int $financialYear): array
+    {
+        $timezone = $this->businessTimezone();
+
+        return [
+            Carbon::create($financialYear, 4, 1, 0, 0, 0, $timezone)->startOfDay(),
+            Carbon::create($financialYear + 1, 3, 31, 0, 0, 0, $timezone)->endOfDay(),
+        ];
+    }
+
+    public function financialYearLabel(int $financialYear): string
+    {
+        return "FY {$financialYear}-".substr((string) ($financialYear + 1), -2);
+    }
+
     public function annualEntitlement(Employee $employee): float
     {
         $employeeEntitlement = $employee->additional_info['annual_leave_days'] ?? null;
@@ -29,13 +56,17 @@ class LeaveBalanceService
         ])->annual_leave_days;
     }
 
-    public function approvedPaidLeaveDays(Employee $employee, int $year, ?LeaveRequest $excluding = null): float
+    public function approvedPaidLeaveDays(Employee $employee, ?int $year = null, ?LeaveRequest $excluding = null): float
     {
+        $financialYear = $year ?? $this->financialYearForDate($this->businessNow());
+        [$fyStart, $fyEnd] = $this->financialYearBounds($financialYear);
+
         $days = LeaveRequest::query()
             ->notWorkFromHome()
             ->where('employee_id', $employee->id)
             ->where('status', 'approved')
-            ->whereYear('from_date', $year)
+            ->whereDate('from_date', '>=', $fyStart->toDateString())
+            ->whereDate('from_date', '<=', $fyEnd->toDateString())
             ->when($excluding, fn ($query) => $query->whereKeyNot($excluding->id))
             ->whereHas('leaveType', fn ($query) => $query->where('is_paid', true))
             ->sum('duration_days');
@@ -43,40 +74,50 @@ class LeaveBalanceService
         return round((float) $days, 2);
     }
 
-    public function systemDeductedLeaveDays(Employee $employee, int $year): float
+    public function systemDeductedLeaveDays(Employee $employee, ?int $year = null): float
     {
+        $financialYear = $year ?? $this->financialYearForDate($this->businessNow());
+        [$fyStart, $fyEnd] = $this->financialYearBounds($financialYear);
+
         $days = LeaveDeduction::query()
             ->where('employee_id', $employee->id)
-            ->where('year', $year)
+            ->whereDate('deduction_date', '>=', $fyStart->toDateString())
+            ->whereDate('deduction_date', '<=', $fyEnd->toDateString())
             ->sum('days');
 
         return round((float) $days, 2);
     }
 
-    public function usedLeaveDays(Employee $employee, int $year, ?LeaveRequest $excluding = null): float
+    public function usedLeaveDays(Employee $employee, ?int $year = null, ?LeaveRequest $excluding = null): float
     {
+        $financialYear = $year ?? $this->financialYearForDate($this->businessNow());
+
         return round(
-            $this->approvedPaidLeaveDays($employee, $year, $excluding) + $this->systemDeductedLeaveDays($employee, $year),
+            $this->approvedPaidLeaveDays($employee, $financialYear, $excluding) + $this->systemDeductedLeaveDays($employee, $financialYear),
             2
         );
     }
 
-    public function remainingLeaveDays(Employee $employee, int $year, ?LeaveRequest $excluding = null): float
+    public function remainingLeaveDays(Employee $employee, ?int $year = null, ?LeaveRequest $excluding = null): float
     {
-        return max(0.0, round($this->annualEntitlement($employee) - $this->usedLeaveDays($employee, $year, $excluding), 2));
+        $financialYear = $year ?? $this->financialYearForDate($this->businessNow());
+
+        return max(0.0, round($this->annualEntitlement($employee) - $this->usedLeaveDays($employee, $financialYear, $excluding), 2));
     }
 
-    public function balanceSummary(Employee $employee, int $year, ?LeaveRequest $excluding = null): array
+    public function balanceSummary(Employee $employee, ?int $year = null, ?LeaveRequest $excluding = null): array
     {
+        $financialYear = $year ?? $this->financialYearForDate($this->businessNow());
         $entitlement = round($this->annualEntitlement($employee), 2);
-        $approvedLeaveDays = $this->approvedPaidLeaveDays($employee, $year, $excluding);
-        $deductedLeaveDays = $this->systemDeductedLeaveDays($employee, $year);
+        $approvedLeaveDays = $this->approvedPaidLeaveDays($employee, $financialYear, $excluding);
+        $deductedLeaveDays = $this->systemDeductedLeaveDays($employee, $financialYear);
         $used = round($approvedLeaveDays + $deductedLeaveDays, 2);
         $remaining = max(0.0, round($entitlement - $used, 2));
 
         return [
             'employee' => $employee,
-            'year' => $year,
+            'year' => $financialYear,
+            'financial_year_label' => $this->financialYearLabel($financialYear),
             'entitlement' => $entitlement,
             'approved_leave_days' => $approvedLeaveDays,
             'deducted_leave_days' => $deductedLeaveDays,
@@ -88,13 +129,16 @@ class LeaveBalanceService
     public function leaveHistory(Employee $employee, ?int $year = null): Collection
     {
         $hasShowRoute = Route::has('leaves.requests.show');
+        $bounds = $year !== null ? $this->financialYearBounds($year) : null;
 
         $leaveRequests = LeaveRequest::query()
             ->with('leaveType')
             ->notWorkFromHome()
             ->where('employee_id', $employee->id)
             ->whereIn('status', ['approved', 'to_approve', 'refused', 'draft'])
-            ->when($year !== null, fn ($query) => $query->whereYear('from_date', $year))
+            ->when($bounds !== null, fn ($query) => $query
+                ->whereDate('from_date', '>=', $bounds[0]->toDateString())
+                ->whereDate('from_date', '<=', $bounds[1]->toDateString()))
             ->orderByDesc('from_date')
             ->orderByDesc('id')
             ->get()
@@ -117,7 +161,9 @@ class LeaveBalanceService
 
         $deductions = LeaveDeduction::query()
             ->where('employee_id', $employee->id)
-            ->when($year !== null, fn ($query) => $query->where('year', $year))
+            ->when($bounds !== null, fn ($query) => $query
+                ->whereDate('deduction_date', '>=', $bounds[0]->toDateString())
+                ->whereDate('deduction_date', '<=', $bounds[1]->toDateString()))
             ->orderByDesc('deduction_date')
             ->orderByDesc('id')
             ->get()
@@ -182,7 +228,7 @@ class LeaveBalanceService
             return round($sum, 2);
         }
 
-        $today = now()->toDateString();
+        $today = $this->businessNow()->toDateString();
 
         $contract = PayrollContract::query()
             ->where('employee_id', $employee->id)
@@ -262,5 +308,17 @@ class LeaveBalanceService
         }
 
         return round($monthlyGross, 2);
+    }
+
+    private function businessTimezone(): string
+    {
+        $timezone = config('app.timezone', 'Asia/Kolkata');
+
+        return is_string($timezone) && trim($timezone) !== '' ? trim($timezone) : 'Asia/Kolkata';
+    }
+
+    private function businessNow(): Carbon
+    {
+        return Carbon::now($this->businessTimezone());
     }
 }

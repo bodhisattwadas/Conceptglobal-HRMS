@@ -29,6 +29,17 @@ class SessionController extends Controller
             ]);
         }
 
+        $user = $request->user()->loadMissing('employee');
+        if ($user->employee !== null && ! $user->employee->is_active) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            throw ValidationException::withMessages([
+                'email' => 'Your employee account is inactive or archived. Please contact HR.',
+            ]);
+        }
+
         $request->session()->regenerate();
 
         return redirect()->intended($request->user()->isSuperAdmin() ? route('dashboard') : route('employee.dashboard'));

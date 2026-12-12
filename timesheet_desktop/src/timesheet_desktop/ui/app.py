@@ -10,7 +10,7 @@ from tkinter import messagebox, ttk
 import uuid
 
 from ..api_client import ApiError, LaravelTimesheetApi
-from ..config import APP_NAME, DEFAULT_API_BASE_URL, database_path
+from ..config import APP_NAME, DEFAULT_API_BASE_URL, database_path, default_api_base_url
 from ..database import connect
 from ..services import CurrentUser, LookupService, TimesheetService
 
@@ -57,7 +57,7 @@ class TimesheetDesktopApp:
         self.root.title(APP_NAME)
         self.root.geometry("1140x760")
         self.root.minsize(980, 650)
-        self.api = LaravelTimesheetApi(DEFAULT_API_BASE_URL)
+        self.api = LaravelTimesheetApi(default_api_base_url())
         self.remote_user: dict | None = None
         self.remote_projects: list[dict] = []
         self.remote_timesheets: list[dict] = []
@@ -79,6 +79,7 @@ class TimesheetDesktopApp:
 
         self._configure_style()
         self._bind_activity_tracking()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def run(self) -> None:
         self._show_login()
@@ -143,7 +144,7 @@ class TimesheetDesktopApp:
         ttk.Label(panel, text="Timesheet Tracker", style="SurfaceTitle.TLabel").pack(anchor="w")
         ttk.Label(panel, text="Login with your Laravel employee account", style="Section.TLabel").pack(anchor="w", pady=(4, 20))
 
-        api_url_var = tk.StringVar(value=DEFAULT_API_BASE_URL)
+        api_url_var = tk.StringVar(value=default_api_base_url())
         email_var = tk.StringVar()
         password_var = tk.StringVar()
 
@@ -201,7 +202,10 @@ class TimesheetDesktopApp:
         tk.Label(title_group, text="Timesheet Tracker", bg=ACCENT_COLOR, fg="white", font=("Segoe UI", 22, "bold")).pack(anchor="w")
         employee_name = self.remote_user.get("employee", {}).get("name", "Employee") if self.remote_user else "Employee"
         tk.Label(title_group, text=f"Track focused work for {employee_name}", bg=ACCENT_COLOR, fg="#FCE7F3", font=("Segoe UI", 10)).pack(anchor="w")
-        tk.Label(header, text="Laravel synced", bg=ACCENT_DARK, fg="white", padx=12, pady=7, font=("Segoe UI", 9, "bold")).pack(side="right")
+        header_actions = tk.Frame(header, bg=ACCENT_COLOR)
+        header_actions.pack(side="right")
+        ttk.Button(header_actions, text="Logout", style="Ghost.TButton", command=self._logout).pack(side="right", padx=(10, 0))
+        tk.Label(header_actions, text="Laravel synced", bg=ACCENT_DARK, fg="white", padx=12, pady=7, font=("Segoe UI", 9, "bold")).pack(side="right")
 
         self.notebook = ttk.Notebook(container)
         self.notebook.pack(fill="both", expand=True)
@@ -1021,4 +1025,46 @@ class TimesheetDesktopApp:
     def _clear_action_logs(self) -> None:
         for item in self.action_tree.get_children():
             self.action_tree.delete(item)
+
+    def _stop_timer_locally(self) -> None:
+        if self.timer_after_id:
+            try:
+                self.root.after_cancel(self.timer_after_id)
+            except tk.TclError:
+                pass
+            self.timer_after_id = None
+        self.timer_running = False
+        self.stopped_by_inactivity = False
+
+    def _logout(self) -> None:
+        if self.timer_running:
+            self._stop_timer("Stopped")
+        self._stop_timer_locally()
+        if self.api.session is not None:
+            try:
+                self.api.logout()
+            except ApiError as exc:
+                messagebox.showwarning("Logout", f"Session cleared locally ({exc}).")
+        self.remote_user = None
+        self.remote_projects = []
+        self.remote_timesheets = []
+        self.current_timesheet_id = None
+        self.current_desktop_uuid = None
+        self._show_login()
+
+    def _on_close(self) -> None:
+        self._stop_timer_locally()
+        if self.api.session is not None:
+            try:
+                self.api.logout()
+            except ApiError:
+                pass
+        self.remote_user = None
+        self.remote_projects = []
+        self.remote_timesheets = []
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+        self.root.destroy()
 

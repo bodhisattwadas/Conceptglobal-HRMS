@@ -35,6 +35,12 @@ class WorkFromHomePolicyService
         ));
 
         if ($filtered !== []) {
+            if (count($filtered) > 31) {
+                throw ValidationException::withMessages([
+                    'specific_dates' => 'Work From Home requests cannot exceed 31 dates.',
+                ]);
+            }
+
             $dates = array_map(
                 fn (string $date): string => Carbon::parse(trim($date))->toDateString(),
                 $filtered
@@ -54,6 +60,12 @@ class WorkFromHomePolicyService
 
         if ($end->lt($start)) {
             return [];
+        }
+
+        if ($start->diffInDays($end) > 31) {
+            throw ValidationException::withMessages([
+                'to_date' => 'Work From Home date range cannot exceed 31 days.',
+            ]);
         }
 
         $dates = [];
@@ -120,6 +132,8 @@ class WorkFromHomePolicyService
 
         $employee->loadMissing('workInformation');
         $reportingManagerId = $employee->workInformation?->reporting_manager_id;
+        $timezone = $this->resolveTimezone($employee);
+        $appliedLocalDay = $appliedAt->copy()->timezone($timezone)->startOfDay();
 
         $byMonth = collect($normalizedDates)->groupBy(fn (string $date): string => substr($date, 0, 7));
         $evaluatedDays = [];
@@ -148,7 +162,8 @@ class WorkFromHomePolicyService
                         ]);
                     }
 
-                    $leadDays = $appliedAt->copy()->startOfDay()->diffInDays(Carbon::parse($dateStr)->startOfDay(), false);
+                    $targetDate = Carbon::parse($dateStr, $timezone)->startOfDay();
+                    $leadDays = $appliedLocalDay->diffInDays($targetDate, false);
                     if ($leadDays < self::PRIOR_APPROVAL_LEAD_DAYS) {
                         throw ValidationException::withMessages([
                             'from_date' => "WFH days 3-4 in {$month} require prior Sr. Manager approval at least 2 days before {$dateStr}.",
@@ -242,10 +257,13 @@ class WorkFromHomePolicyService
             }
         }
 
+        $timezone = $this->resolveTimezone($employee);
+        $approvedLocalDay = $approvedAt->copy()->timezone($timezone)->startOfDay();
+
         foreach ($days as $day) {
             if ($day->tier === 'sr_manager_approval') {
-                $wfhDate = Carbon::parse($day->wfh_date)->startOfDay();
-                if (! $approvedAt->copy()->startOfDay()->lt($wfhDate)) {
+                $wfhDate = Carbon::parse($day->wfh_date, $timezone)->startOfDay();
+                if (! $approvedLocalDay->lt($wfhDate)) {
                     throw ValidationException::withMessages([
                         'status' => "Sr. Manager approval must occur strictly prior to the WFH date ({$wfhDate->toDateString()}).",
                     ]);
@@ -322,5 +340,19 @@ class WorkFromHomePolicyService
             "wfh_excess:{$employee->id}:{$date->toDateString()}",
             $reason ?: "Unapproved excess WFH / office absence on {$date->toDateString()}"
         );
+    }
+
+    private function resolveTimezone(Employee $employee): string
+    {
+        $employee->loadMissing('workInformation');
+        $timezone = $employee->workInformation?->timezone;
+
+        if (is_string($timezone) && trim($timezone) !== '') {
+            return trim($timezone);
+        }
+
+        $appTimezone = config('app.timezone', 'Asia/Kolkata');
+
+        return is_string($appTimezone) && trim($appTimezone) !== '' ? trim($appTimezone) : 'Asia/Kolkata';
     }
 }

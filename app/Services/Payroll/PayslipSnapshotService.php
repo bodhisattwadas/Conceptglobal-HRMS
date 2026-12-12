@@ -2,15 +2,23 @@
 
 namespace App\Services\Payroll;
 
+use App\Models\AttendanceRecord;
 use App\Models\Employee;
+use App\Models\EmployeeLoanInstallment;
 use App\Models\LeaveDeduction;
 use App\Models\LeaveRequest;
 use App\Models\LeaveSetting;
+use App\Models\LoanSetting;
 use App\Models\PayrollContract;
 use App\Models\PayrollDeduction;
 use App\Models\PayrollPayslip;
+use App\Models\PayrollReimbursement;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
+use App\Models\PayrollSetting;
+use App\Models\Timesheet;
+use App\Services\LeaveBalanceService;
+use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +26,10 @@ use Illuminate\Support\Facades\Storage;
 
 class PayslipSnapshotService
 {
-    public function __construct(private readonly AmountInWordsService $words) {}
+    public function __construct(
+        private readonly AmountInWordsService $words,
+        private readonly ?LeaveBalanceService $leaveBalance = null,
+    ) {}
 
     public function build(PayrollPayslip $payslip): array
     {
@@ -26,21 +37,30 @@ class PayslipSnapshotService
         $from = $payslip->date_from;
         $to = $payslip->date_to;
         $month = $from?->format('M-Y') ?? '';
+        $settings = $this->payrollSettings();
+        $currencyCode = strtoupper(trim((string) ($settings->default_currency_code ?: 'INR')));
+        $currencySymbol = $this->currencySymbol($currencyCode);
 
         $components = $this->salaryRuleComponents($employee, $from, $to, $payslip);
         $earnings = $components['earnings'];
         $deductions = $components['deductions'];
         $employer = $components['employer_contributions'];
+        $attendance = $this->attendance($employee, $from, $to, $payslip, $settings);
 
         $gross = $this->sum($earnings);
         $deductionTotal = $this->sum($deductions);
-        $netPay = $gross - $deductionTotal;
+        $netPay = round($gross - $deductionTotal, 2);
         $employerContribution = $this->sum(array_slice($employer, 1));
-        $totalCtc = $gross + $employerContribution;
+        $totalCtc = round($gross + $employerContribution, 2);
         $rollingPaid = $this->rollingPaidSummary($payslip, $earnings, $deductions, $from, $to);
+        $configurationMissing = (bool) ($components['configuration_missing'] ?? false);
 
         return [
             'company' => $this->companyHeader($employee),
+            'currency' => [
+                'code' => $currencyCode,
+                'symbol' => $currencySymbol,
+            ],
             'employee' => $this->employeeDetails($employee),
             'period' => [
                 'title' => 'Pay Slip For the Month of '.$month,
@@ -48,7 +68,7 @@ class PayslipSnapshotService
                 'to' => $to?->format('d/m/Y') ?? '',
                 'fy_heading' => $rollingPaid['heading'],
             ],
-            'attendance' => $this->attendance($employee),
+            'attendance' => $attendance,
             'leave_rows' => $this->leaveRows($employee, $from, $to),
             'earnings' => $earnings,
             'deductions' => $deductions,
@@ -69,6 +89,21 @@ class PayslipSnapshotService
             'ytd_earnings' => $rollingPaid['earnings'],
             'ytd_deductions' => $rollingPaid['deductions'],
             'ytd_totals' => $rollingPaid['totals'],
+            'integrated' => $components['integrated'] ?? [
+                'reimbursement_ids' => [],
+                'loan_installment_ids' => [],
+                'loan_installments' => [],
+            ],
+            'meta' => [
+                'configuration_missing' => $configurationMissing,
+                'timesheet_hours' => $attendance['Timesheet Hours'] ?? null,
+            ],
+            'warnings' => $configurationMissing ? [
+                'configuration_missing' => true,
+                'message' => 'No active salary structure or salary rules configured.',
+            ] : [
+                'configuration_missing' => false,
+            ],
             'footer' => 'This is a computer generated payslip, does not require signature.',
         ];
     }
@@ -76,7 +111,7 @@ class PayslipSnapshotService
     public function persist(PayrollPayslip $payslip): PayrollPayslip
     {
         return DB::transaction(function () use ($payslip): PayrollPayslip {
-            $payslip->loadMissing('employee.workInformation.jobPosition', 'employee.bankDetail');
+            $payslip->loadMissing('employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail');
             $snapshot = $this->build($payslip);
 
             $payslip->forceFill([
@@ -114,12 +149,57 @@ class PayslipSnapshotService
         $name = $company?->name ?: config('app.name', 'Company');
         $address = $company?->address ?: collect([$company?->city, $company?->state, $company?->country, $company?->zip])->filter()->join(', ');
 
+        $words = preg_split('/\s+/', trim($name)) ?: [];
+        $initials = collect($words)
+            ->filter()
+            ->map(fn (string $word): string => strtoupper(substr((string) preg_replace('/[^A-Za-z0-9]/', '', $word), 0, 1)))
+            ->filter()
+            ->implode('');
+        $fallbackLetters = strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $name));
+        $logoText = substr($initials ?: $fallbackLetters, 0, 3) ?: 'CG';
+
+        $rawLogoPath = $company?->logo_path;
+        $logoFile = null;
+        $logoDataUri = null;
+
+        if (is_string($rawLogoPath) && $rawLogoPath !== '') {
+            $normalizedLogoPath = ltrim(str_replace('\\', '/', $rawLogoPath), '/');
+
+            if (! str_contains($normalizedLogoPath, '..') && Storage::disk('public')->exists($normalizedLogoPath)) {
+                $diskRoot = realpath(Storage::disk('public')->path(''));
+                $resolvedFile = realpath(Storage::disk('public')->path($normalizedLogoPath));
+
+                if (
+                    $diskRoot !== false
+                    && $resolvedFile !== false
+                    && str_starts_with($resolvedFile, rtrim($diskRoot, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR)
+                ) {
+                    $logoFile = $resolvedFile;
+                    $contents = Storage::disk('public')->get($normalizedLogoPath);
+
+                    if (is_string($contents) && $contents !== '') {
+                        $mime = Storage::disk('public')->mimeType($normalizedLogoPath);
+                        if (! is_string($mime) || $mime === '') {
+                            $finfo = new \finfo(FILEINFO_MIME_TYPE);
+                            $mime = $finfo->buffer($contents) ?: null;
+                        }
+
+                        if (is_string($mime) && in_array($mime, ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp'], true)) {
+                            $normalizedMime = $mime === 'image/jpg' ? 'image/jpeg' : $mime;
+                            $logoDataUri = 'data:'.$normalizedMime.';base64,'.base64_encode($contents);
+                        }
+                    }
+                }
+            }
+        }
+
         return [
             'name' => $name,
             'address' => $address,
-            'logo_text' => strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $name) ?: 'CO', 0, 3)),
+            'logo_text' => $logoText,
             'logo_path' => $company?->logo_path,
-            'logo_file' => $company?->logo_path ? Storage::disk('public')->path($company->logo_path) : null,
+            'logo_file' => $logoFile,
+            'logo_data_uri' => $logoDataUri,
         ];
     }
 
@@ -153,18 +233,107 @@ class PayslipSnapshotService
         ];
     }
 
-    private function attendance(Employee $employee): array
-    {
-        return $employee->additional_info['payroll_attendance'] ?? [
-            'Total Paid Days' => 28,
-            'Paid Holidays' => 4,
-            'LWP' => 0,
-            'Present Days' => 27,
-            'Weekly-Off' => 4,
-            'Working Days' => 24,
-            'Net Paid Days' => 28,
-            'Paid Leaves' => 1,
+    private function attendance(
+        Employee $employee,
+        ?CarbonInterface $from,
+        ?CarbonInterface $to,
+        ?PayrollPayslip $payslip,
+        PayrollSetting $settings,
+    ): array {
+        if (isset($employee->additional_info['payroll_attendance']) && is_array($employee->additional_info['payroll_attendance'])) {
+            return $employee->additional_info['payroll_attendance'];
+        }
+
+        $calendarDays = ($from && $to)
+            ? (float) (max(0, (int) abs($from->copy()->startOfDay()->diffInDays($to->copy()->startOfDay()))) + 1)
+            : (float) ($settings->default_working_days_per_month ?: 26);
+
+        $workingDays = round(min($calendarDays, (float) ($settings->default_working_days_per_month ?: 26)), 2);
+        $weeklyOff = max(0.0, round($calendarDays - $workingDays, 2));
+        $paidHolidays = 0.0;
+
+        $presentDays = 0.0;
+        if ($settings->include_attendance_in_payroll && $from && $to) {
+            $presentDays = (float) AttendanceRecord::query()
+                ->where('employee_id', $employee->id)
+                ->whereDate('attendance_date', '>=', $from->toDateString())
+                ->whereDate('attendance_date', '<=', $to->toDateString())
+                ->where(function ($query): void {
+                    $query->whereNull('status')->orWhere('status', '!=', 'cancelled');
+                })
+                ->get(['attendance_date'])
+                ->map(fn (AttendanceRecord $record): ?string => $record->attendance_date?->toDateString())
+                ->filter()
+                ->unique()
+                ->count();
+        }
+
+        $paidLeaves = 0.0;
+        $unpaidLeaves = 0.0;
+        if ($settings->include_leave_in_payroll && $from && $to) {
+            $periodStart = $from->copy()->startOfDay();
+            $periodEnd = $to->copy()->startOfDay();
+
+            $overlappingLeaves = LeaveRequest::query()
+                ->with('leaveType')
+                ->notWorkFromHome()
+                ->where('employee_id', $employee->id)
+                ->where('status', 'approved')
+                ->whereDate('from_date', '<=', $periodEnd->toDateString())
+                ->whereDate('to_date', '>=', $periodStart->toDateString())
+                ->get();
+
+            foreach ($overlappingLeaves as $leaveRequest) {
+                if (! $leaveRequest->from_date || ! $leaveRequest->to_date) {
+                    continue;
+                }
+
+                $reqStart = $leaveRequest->from_date->copy()->startOfDay();
+                $reqEnd = $leaveRequest->to_date->copy()->startOfDay();
+                $overlapStart = $reqStart->gt($periodStart) ? $reqStart : $periodStart;
+                $overlapEnd = $reqEnd->lt($periodEnd) ? $reqEnd : $periodEnd;
+
+                if ($overlapEnd->lt($overlapStart)) {
+                    continue;
+                }
+
+                $overlapDays = (float) ((int) abs($overlapStart->diffInDays($overlapEnd)) + 1);
+                $durationDays = (float) $leaveRequest->duration_days;
+                $clippedDays = $durationDays > 0 ? min($overlapDays, $durationDays) : $overlapDays;
+
+                if ($leaveRequest->leaveType?->is_paid ?? true) {
+                    $paidLeaves += $clippedDays;
+                } else {
+                    $unpaidLeaves += $clippedDays;
+                }
+            }
+        }
+
+        $debitDays = (float) $this->matchingPayrollDeductions($employee, $from, $to, $payslip)->sum('salary_debit_days');
+        $lwp = round($unpaidLeaves + $debitDays, 2);
+        $netPaidDays = max(0.0, round($calendarDays - $lwp, 2));
+
+        $result = [
+            'Total Paid Days' => round($calendarDays, 2),
+            'Paid Holidays' => $paidHolidays,
+            'LWP' => $lwp,
+            'Present Days' => round($presentDays, 2),
+            'Weekly-Off' => $weeklyOff,
+            'Working Days' => $workingDays,
+            'Net Paid Days' => $netPaidDays,
+            'Paid Leaves' => round($paidLeaves, 2),
         ];
+
+        if ($settings->include_timesheet_in_payroll && $from && $to) {
+            $result['Timesheet Hours'] = round((float) Timesheet::desktopSynced()
+                ->where('employee_id', $employee->id)
+                ->whereIn('status', ['submitted', 'approved'])
+                ->whereDate('date', '>=', $from->toDateString())
+                ->whereDate('date', '<=', $to->toDateString())
+                ->sum('hours_spent'), 2);
+        }
+
+        return $result;
     }
 
     private function leaveRows(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to): array
@@ -178,12 +347,11 @@ class PayslipSnapshotService
             ];
         }
 
-        $leaveYearStart = $from->month >= 4
-            ? $from->copy()->startOfYear()->month(4)->day(1)->startOfDay()
-            : $from->copy()->subYear()->startOfYear()->month(4)->day(1)->startOfDay();
+        [$fyStart, $fyEnd] = $this->financialYearBoundsForDate($from);
 
         $periodStart = $from->copy()->startOfDay();
         $periodEnd = $to->copy()->endOfDay();
+        $effectivePeriodEnd = $periodEnd->gt($fyEnd) ? $fyEnd : $periodEnd;
 
         $approvedPaidLeaves = LeaveRequest::query()
             ->notWorkFromHome()
@@ -192,26 +360,26 @@ class PayslipSnapshotService
             ->whereHas('leaveType', fn ($query) => $query->where('is_paid', true));
 
         $previousUsedRequests = (clone $approvedPaidLeaves)
-            ->whereDate('from_date', '>=', $leaveYearStart->toDateString())
+            ->whereDate('from_date', '>=', $fyStart->toDateString())
             ->whereDate('from_date', '<', $periodStart->toDateString())
             ->sum('duration_days');
 
         $availedRequests = (clone $approvedPaidLeaves)
             ->whereDate('from_date', '>=', $periodStart->toDateString())
-            ->whereDate('from_date', '<=', $periodEnd->toDateString())
+            ->whereDate('from_date', '<=', $effectivePeriodEnd->toDateString())
             ->sum('duration_days');
 
         $leaveDeductions = LeaveDeduction::query()
             ->where('employee_id', $employee->id);
 
         $previousDeducted = (clone $leaveDeductions)
-            ->whereDate('deduction_date', '>=', $leaveYearStart->toDateString())
+            ->whereDate('deduction_date', '>=', $fyStart->toDateString())
             ->whereDate('deduction_date', '<', $periodStart->toDateString())
             ->sum('days');
 
         $availedDeducted = (clone $leaveDeductions)
             ->whereDate('deduction_date', '>=', $periodStart->toDateString())
-            ->whereDate('deduction_date', '<=', $periodEnd->toDateString())
+            ->whereDate('deduction_date', '<=', $effectivePeriodEnd->toDateString())
             ->sum('days');
 
         $previousUsed = round((float) $previousUsedRequests + (float) $previousDeducted, 2);
@@ -231,8 +399,35 @@ class PayslipSnapshotService
         ];
     }
 
+    /**
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    private function financialYearBoundsForDate(CarbonInterface $date): array
+    {
+        $leaveBalance = $this->leaveBalance ?? app(LeaveBalanceService::class);
+
+        if (method_exists($leaveBalance, 'financialYearForDate') && method_exists($leaveBalance, 'financialYearBounds')) {
+            $fy = $leaveBalance->financialYearForDate($date);
+
+            return $leaveBalance->financialYearBounds($fy);
+        }
+
+        $fy = $date->month >= 4 ? $date->year : $date->year - 1;
+
+        return [
+            Carbon::create($fy, 4, 1)->startOfDay(),
+            Carbon::create($fy + 1, 3, 31)->endOfDay(),
+        ];
+    }
+
     private function annualLeaveEntitlement(Employee $employee): float
     {
+        $leaveBalance = $this->leaveBalance ?? app(LeaveBalanceService::class);
+
+        if (method_exists($leaveBalance, 'annualEntitlement')) {
+            return $leaveBalance->annualEntitlement($employee);
+        }
+
         $employeeEntitlement = $employee->additional_info['annual_leave_days'] ?? null;
 
         if ($employeeEntitlement !== null && $employeeEntitlement !== '') {
@@ -249,120 +444,156 @@ class PayslipSnapshotService
     {
         $components = $employee->additional_info['payroll_'.$key] ?? $defaults;
 
+        if (! is_array($components)) {
+            return [];
+        }
+
         return array_map(fn (array $row): array => [
-            'name' => $row['name'] ?? $row[0],
-            'amount' => round((float) ($row['amount'] ?? $row[1]), 2),
+            'name' => $row['name'] ?? $row[0] ?? '',
+            'amount' => round((float) ($row['amount'] ?? $row[1] ?? 0), 2),
         ], $components);
     }
 
     private function salaryRuleComponents(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to, ?PayrollPayslip $payslip = null): array
     {
-        $fallbackEarnings = [
-            ['BASIC SALARY', 13750.00],
-            ['HRA', 6875.00],
-            ['LTA', 1375.00],
-            ['CHILDREN EDUCATION ALLOWANCE', 200.00],
-            ['OTHERS', 3500.00],
-        ];
-        $fallbackDeductions = [
-            ['PF', 1800.00],
-            ['PROFESSION TAX', 150.00],
-        ];
-
-        $payrollDebitTotal = round((float) $this->matchingPayrollDeductions($employee, $from, $to, $payslip)->sum('amount'), 2);
-
-        if (isset($employee->additional_info['payroll_earnings']) || isset($employee->additional_info['payroll_deductions'])) {
-            $earnings = $this->components($employee, 'earnings', $fallbackEarnings);
-            $deductions = $this->components($employee, 'deductions', $fallbackDeductions);
-            if ($payrollDebitTotal > 0) {
-                $deductions[] = ['name' => 'LEAVE EXHAUSTION / SALARY DEBIT', 'amount' => $payrollDebitTotal];
-            }
-            $employer = $this->components($employee, 'employer_contributions', [
-                ['GROSS EARNING', array_sum(array_column($earnings, 'amount'))],
-                ["EMPLOYER'S PROVIDENT FUND", 1800.00],
-                ["EMPLOYER'S STATE INSURANCE", 0.00],
-            ]);
-
-            return [
-                'earnings' => $earnings,
-                'deductions' => $deductions,
-                'employer_contributions' => $employer,
-            ];
-        }
-
-        $structure = $this->salaryStructure($employee, $from, $to);
-        $rules = $structure
-            ? $structure->structureRules()->where('active', true)->get()->map(function ($structureRule) {
-                $rule = $structureRule->rule;
-                if (! $rule) {
-                    return null;
-                }
-                $rule->calculation_type = $structureRule->calculation_type;
-                $rule->fixed_amount = $structureRule->fixed_amount;
-                $rule->percentage = $structureRule->percentage;
-                $rule->base_rule_code = $structureRule->base_rule_code;
-                $rule->sequence = $structureRule->sequence;
-
-                return $rule;
-            })->filter()->values()
-            : PayrollSalaryRule::query()
-                ->where('active', true)
-                ->orderBy('sequence')
-                ->orderBy('id')
-                ->get();
-
-        if ($rules->isEmpty()) {
-            $earnings = $this->components($employee, 'earnings', $fallbackEarnings);
-            $deductions = $this->components($employee, 'deductions', $fallbackDeductions);
-            if ($payrollDebitTotal > 0) {
-                $deductions[] = ['name' => 'LEAVE EXHAUSTION / SALARY DEBIT', 'amount' => $payrollDebitTotal];
-            }
-
-            return [
-                'earnings' => $earnings,
-                'deductions' => $deductions,
-                'employer_contributions' => [
-                    ['name' => 'GROSS EARNING', 'amount' => $this->sum($earnings)],
-                    ['name' => "EMPLOYER'S PROVIDENT FUND", 'amount' => 1800.00],
-                    ['name' => "EMPLOYER'S STATE INSURANCE", 'amount' => 0.00],
-                ],
-            ];
-        }
-
-        $amountsByCode = [];
         $earnings = [];
         $deductions = [];
         $employerContributions = [];
+        $configurationMissing = false;
+        $hasExplicitComponents = isset($employee->additional_info['payroll_earnings'])
+            || isset($employee->additional_info['payroll_deductions']);
 
-        foreach ($rules as $rule) {
-            $amount = $this->calculateRuleAmount($rule, $amountsByCode);
-            $code = strtoupper((string) $rule->code);
-            $amountsByCode[$code] = $amount;
+        if ($hasExplicitComponents) {
+            $earnings = $this->components($employee, 'earnings', []);
+            $deductions = $this->components($employee, 'deductions', []);
+            $employerContributions = $this->components($employee, 'employer_contributions', []);
+        } else {
+            $structure = $this->salaryStructure($employee, $from, $to);
+            $rules = $structure
+                ? $structure->structureRules()->where('active', true)->get()->map(function ($structureRule) {
+                    $rule = $structureRule->rule;
+                    if (! $rule) {
+                        return null;
+                    }
+                    $rule->calculation_type = $structureRule->calculation_type ?? $rule->calculation_type;
+                    $rule->fixed_amount = $structureRule->fixed_amount ?? $rule->fixed_amount;
+                    $rule->percentage = $structureRule->percentage ?? $rule->percentage;
+                    $rule->base_rule_code = $structureRule->base_rule_code ?? $rule->base_rule_code;
+                    $rule->sequence = $structureRule->sequence ?? $rule->sequence;
 
-            if (! $rule->appears_on_payslip) {
-                continue;
+                    return $rule;
+                })->filter()->values()
+                : PayrollSalaryRule::query()
+                    ->where('active', true)
+                    ->orderBy('sequence')
+                    ->orderBy('id')
+                    ->get();
+
+            if ($rules->isEmpty()) {
+                $configurationMissing = true;
+            } else {
+                $amountsByCode = [];
+
+                foreach ($rules as $rule) {
+                    $amount = $this->calculateRuleAmount($rule, $amountsByCode);
+                    $code = strtoupper((string) $rule->code);
+                    $amountsByCode[$code] = $amount;
+
+                    if (! $rule->appears_on_payslip) {
+                        continue;
+                    }
+
+                    $row = ['name' => strtoupper($rule->name), 'amount' => $amount];
+
+                    match ($rule->component_type) {
+                        'deduction' => $deductions[] = $row,
+                        'employer_contribution' => $employerContributions[] = $row,
+                        default => $earnings[] = $row,
+                    };
+                }
             }
-
-            $row = ['name' => strtoupper($rule->name), 'amount' => $amount];
-
-            match ($rule->component_type) {
-                'deduction' => $deductions[] = $row,
-                'employer_contribution' => $employerContributions[] = $row,
-                default => $earnings[] = $row,
-            };
         }
 
+        $reimbursements = $this->matchingReimbursements($employee, $from, $to);
+        $reimbursementTotal = round((float) $reimbursements->sum('amount'), 2);
+        if ($reimbursementTotal > 0) {
+            $earnings[] = ['name' => 'REIMBURSEMENTS', 'amount' => $reimbursementTotal];
+        }
+
+        $payrollDebitTotal = round((float) $this->matchingPayrollDeductions($employee, $from, $to, $payslip)->sum('amount'), 2);
         if ($payrollDebitTotal > 0) {
             $deductions[] = ['name' => 'LEAVE EXHAUSTION / SALARY DEBIT', 'amount' => $payrollDebitTotal];
         }
 
-        array_unshift($employerContributions, ['name' => 'GROSS EARNING', 'amount' => $this->sum($earnings)]);
+        $loanInstallments = $this->matchingLoanInstallments($employee, $from, $to);
+        $loanRecoveryTotal = round((float) $loanInstallments->sum('remaining_amount'), 2);
+        if ($loanRecoveryTotal > 0) {
+            $deductions[] = ['name' => 'LOAN RECOVERY', 'amount' => $loanRecoveryTotal];
+        }
+
+        $grossEarnings = $this->sum($earnings);
+        if (isset($employerContributions[0]['name']) && strtoupper((string) $employerContributions[0]['name']) === 'GROSS EARNING') {
+            $employerContributions[0]['amount'] = $grossEarnings;
+        } else {
+            array_unshift($employerContributions, ['name' => 'GROSS EARNING', 'amount' => $grossEarnings]);
+        }
 
         return [
             'earnings' => $earnings,
             'deductions' => $deductions,
             'employer_contributions' => $employerContributions,
+            'configuration_missing' => $configurationMissing,
+            'integrated' => [
+                'reimbursement_ids' => $reimbursements->pluck('id')->map(fn ($id): int => (int) $id)->values()->all(),
+                'loan_installment_ids' => $loanInstallments->pluck('id')->map(fn ($id): int => (int) $id)->values()->all(),
+                'loan_installments' => $loanInstallments->map(fn (EmployeeLoanInstallment $installment): array => [
+                    'id' => (int) $installment->id,
+                    'employee_loan_id' => (int) $installment->employee_loan_id,
+                    'scheduled_amount' => round((float) $installment->remaining_amount, 2),
+                ])->values()->all(),
+            ],
         ];
+    }
+
+    private function matchingReimbursements(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to): Collection
+    {
+        if (! $from || ! $to) {
+            return collect();
+        }
+
+        return PayrollReimbursement::query()
+            ->where('employee_id', $employee->id)
+            ->where('status', 'approved')
+            ->whereDate('expense_date', '>=', $from->toDateString())
+            ->whereDate('expense_date', '<=', $to->toDateString())
+            ->orderBy('expense_date')
+            ->orderBy('id')
+            ->get();
+    }
+
+    private function matchingLoanInstallments(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to): Collection
+    {
+        if (! $from || ! $to) {
+            return collect();
+        }
+
+        $loanSetting = LoanSetting::query()->first();
+        if (($loanSetting?->default_payment_method ?? 'salary_deduction') !== 'salary_deduction') {
+            return collect();
+        }
+
+        return EmployeeLoanInstallment::query()
+            ->whereIn('status', ['pending', 'partial'])
+            ->where('remaining_amount', '>', 0)
+            ->whereDate('payment_date', '>=', $from->toDateString())
+            ->whereDate('payment_date', '<=', $to->toDateString())
+            ->whereHas('loan', function ($query) use ($employee): void {
+                $query->where('employee_id', $employee->id)
+                    ->where('status', 'approved');
+            })
+            ->orderBy('payment_date')
+            ->orderBy('id')
+            ->get();
     }
 
     private function matchingPayrollDeductions(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to, ?PayrollPayslip $payslip = null): Collection
@@ -429,7 +660,7 @@ class PayslipSnapshotService
 
         $gross = $this->sum($earningTotals);
         $deductionTotal = $this->sum($deductionTotals);
-        $netPay = $gross - $deductionTotal;
+        $netPay = round($gross - $deductionTotal, 2);
 
         return [
             'heading' => 'Salary Paid From '.$periodStart->format('M/Y').' To '.$periodEnd->format('M/Y'),
@@ -474,21 +705,19 @@ class PayslipSnapshotService
             })
             ->whereNotIn('state', ['cancelled', 'expired'])
             ->orderByDesc('start_date')
+            ->orderByDesc('id')
             ->first();
 
         $reference = $contract?->salary_structure ?: ($employee->additional_info['salary_structure_reference'] ?? null);
 
-        if ($reference) {
-            return PayrollSalaryStructure::with('structureRules.rule')
-                ->where(function ($query) use ($reference): void {
-                    $query->where('reference', $reference)->orWhere('name', $reference);
-                })
-                ->first();
+        if (! $reference) {
+            return null;
         }
 
         return PayrollSalaryStructure::with('structureRules.rule')
-            ->orderByRaw("CASE WHEN reference = 'EYO-STD' THEN 0 ELSE 1 END")
-            ->orderBy('id')
+            ->where(function ($query) use ($reference): void {
+                $query->where('reference', $reference)->orWhere('name', $reference);
+            })
             ->first();
     }
 
@@ -501,6 +730,35 @@ class PayslipSnapshotService
         }
 
         return round((float) $rule->fixed_amount, 2);
+    }
+
+    private function payrollSettings(): PayrollSetting
+    {
+        return PayrollSetting::firstOrCreate([], [
+            'default_currency_code' => 'INR',
+            'payroll_approval_required' => true,
+            'include_attendance_in_payroll' => true,
+            'include_leave_in_payroll' => true,
+            'include_timesheet_in_payroll' => false,
+            'default_working_days_per_month' => 26,
+            'default_working_hours_per_day' => 8,
+        ]);
+    }
+
+    private function currencySymbol(string $code): string
+    {
+        return match (strtoupper(trim($code))) {
+            'INR' => 'Rs.',
+            'USD' => '$',
+            'EUR' => 'EUR',
+            'GBP' => 'GBP',
+            'AED' => 'AED',
+            'SGD' => 'S$',
+            'AUD' => 'A$',
+            'CAD' => 'C$',
+            'JPY' => 'JPY',
+            default => strtoupper(trim($code)) ?: 'Rs.',
+        };
     }
 
     private function sum(array $rows): float

@@ -57,7 +57,7 @@
                 <div class="card-header bg-white d-flex justify-content-between align-items-center">
                     <div>
                         <div class="fw-semibold">Recent Employees</div>
-                        <div class="small text-secondary">Early employee module preview</div>
+                        <div class="small text-secondary">Latest additions to the employee directory</div>
                     </div>
                     <a href="{{ route('employees.create') }}" class="btn btn-danger btn-sm">
                         <i class="bi bi-plus-lg"></i>
@@ -104,28 +104,28 @@
         <div class="col-xl-4">
             <div class="card table-card">
                 <div class="card-body">
-                    <div class="fw-semibold mb-2">Build Slice</div>
+                    <div class="fw-semibold mb-2">Quick Actions</div>
                     <div class="list-group list-group-flush">
-                        <div class="list-group-item px-0 d-flex gap-2">
-                            <i class="bi bi-check-circle-fill text-success"></i>
-                            Laravel app scaffold
-                        </div>
-                        <div class="list-group-item px-0 d-flex gap-2">
-                            <i class="bi bi-check-circle-fill text-success"></i>
-                            MySQL-ready configuration
-                        </div>
-                        <div class="list-group-item px-0 d-flex gap-2">
-                            <i class="bi bi-check-circle-fill text-success"></i>
-                            Core HR data model
-                        </div>
-                        <div class="list-group-item px-0 d-flex gap-2">
-                            <i class="bi bi-circle text-secondary"></i>
-                            Auth and permissions
-                        </div>
-                        <div class="list-group-item px-0 d-flex gap-2">
-                            <i class="bi bi-circle text-secondary"></i>
-                            Company scoping middleware
-                        </div>
+                        <a href="{{ route('employees.index') }}" class="list-group-item list-group-item-action px-0 d-flex align-items-center gap-2">
+                            <i class="bi bi-people text-primary"></i>
+                            Employee Directory
+                        </a>
+                        <a href="{{ route('attendance.records') }}" class="list-group-item list-group-item-action px-0 d-flex align-items-center gap-2">
+                            <i class="bi bi-calendar-check text-success"></i>
+                            Attendance Records
+                        </a>
+                        <a href="{{ route('leaves.approvals') }}" class="list-group-item list-group-item-action px-0 d-flex align-items-center gap-2">
+                            <i class="bi bi-briefcase text-warning"></i>
+                            Leave Approvals
+                        </a>
+                        <a href="{{ route('payroll.batches.index') }}" class="list-group-item list-group-item-action px-0 d-flex align-items-center gap-2">
+                            <i class="bi bi-cash-stack text-danger"></i>
+                            Payroll Payslip Batches
+                        </a>
+                        <a href="{{ route('timesheets.index') }}" class="list-group-item list-group-item-action px-0 d-flex align-items-center gap-2">
+                            <i class="bi bi-clock-history text-secondary"></i>
+                            Timesheets
+                        </a>
                     </div>
                 </div>
             </div>

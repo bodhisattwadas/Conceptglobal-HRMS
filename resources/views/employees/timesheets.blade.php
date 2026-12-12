@@ -10,46 +10,51 @@
         <div class="odoo-timesheet-title">Employees / {{ $employee->full_name }} / Timesheets</div>
         <div class="odoo-timesheet-header">
             <div>
-                <button class="odoo-primary">Create</button>
-                <button class="odoo-secondary icon"><i class="bi bi-download"></i></button>
+                <a href="{{ route('timesheets.index', ['employee_id' => $employee->id]) }}" class="odoo-primary text-decoration-none">All Timesheets</a>
+                <a href="{{ route('timesheets.export.csv', ['employee_id' => $employee->id]) }}" class="odoo-secondary icon text-decoration-none" title="Export CSV"><i class="bi bi-download"></i></a>
             </div>
             <div class="odoo-timesheet-tools">
-                <div class="odoo-search-chip"><b>Employee</b> {{ $employee->full_name }} <i class="bi bi-x"></i></div>
-                <div class="odoo-search-chip"><i class="bi bi-funnel-fill"></i> <span>Date: February 2022</span> <i class="bi bi-x"></i></div>
-                <input placeholder="Search...">
-                <i class="bi bi-search"></i>
-                <div class="tool-line"><span><i class="bi bi-funnel-fill"></i> Filters</span><span><i class="bi bi-list"></i> Group By</span><span><i class="bi bi-star-fill"></i> Favorites</span></div>
+                <div class="odoo-search-chip"><b>Employee</b> {{ $employee->full_name }}</div>
+                <div class="tool-line"><span>Desktop-synced timesheet records</span></div>
             </div>
-            <div class="odoo-record-pager"><span>1-2 / 2</span><i class="bi bi-chevron-left"></i><i class="bi bi-chevron-right"></i></div>
+            <div class="odoo-record-pager">
+                <span>{{ $timesheets->firstItem() ?? 0 }}-{{ $timesheets->lastItem() ?? 0 }} / {{ $timesheets->total() }}</span>
+            </div>
         </div>
         <table class="odoo-timesheet-table">
             <thead>
                 <tr>
-                    <th><input type="checkbox"></th>
                     <th>Date <i class="bi bi-caret-down-fill"></i></th>
                     <th>Project</th>
                     <th>Task</th>
                     <th>Description</th>
+                    <th>Status</th>
                     <th class="text-end">Hours Spent</th>
-                    <th></th>
                 </tr>
             </thead>
             <tbody>
-                @foreach ($timesheets as $row)
+                @forelse ($timesheets as $row)
                     <tr>
-                        <td><input type="checkbox"></td>
-                        <td>{{ $row['date'] }}</td>
-                        <td>{{ $row['project'] }}</td>
-                        <td>{{ $row['task'] }}</td>
-                        <td>{{ $row['description'] }}</td>
-                        <td class="text-end">{{ $row['hours'] }}</td>
-                        <td></td>
+                        <td>{{ $row->date?->format('d/m/Y') ?? '-' }}</td>
+                        <td>{{ $row->project?->name ?? '-' }}</td>
+                        <td>{{ $row->task?->title ?? '-' }}</td>
+                        <td>{{ $row->description ?? '-' }}</td>
+                        <td>{{ ucfirst($row->status) }}</td>
+                        <td class="text-end">{{ number_format((float) $row->hours_spent, 2) }}</td>
                     </tr>
-                @endforeach
-                <tr class="blank"><td colspan="7"></td></tr>
-                <tr class="total"><td colspan="6"></td><td>{{ $totalHours }}</td></tr>
+                @empty
+                    <tr>
+                        <td colspan="6" class="text-center text-secondary py-4">No desktop-synced timesheets found for this employee.</td>
+                    </tr>
+                @endforelse
+                <tr class="total"><td colspan="5" class="text-end">Total Hours</td><td class="text-end">{{ number_format((float) $totalHours, 2) }}</td></tr>
             </tbody>
         </table>
+        @if ($timesheets->hasPages())
+            <div class="p-3">
+                {{ $timesheets->links() }}
+            </div>
+        @endif
     </div>
 @endsection
 

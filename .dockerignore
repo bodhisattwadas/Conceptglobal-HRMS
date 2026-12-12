@@ -10,3 +10,6 @@ storage/framework/views
 tests
 .env
 .phpunit.result.cache
+database/database.sqlite
+docs
+timesheet_desktop

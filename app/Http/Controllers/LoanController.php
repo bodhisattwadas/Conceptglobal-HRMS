@@ -8,17 +8,25 @@ use App\Models\EmployeeLoan;
 use App\Models\EmployeeLoanInstallment;
 use App\Models\LoanSetting;
 use App\Models\User;
+use App\Services\AuditLogger;
+use App\Services\LoanRepaymentService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\Response;
 
 class LoanController extends Controller
 {
+    public function __construct(
+        private readonly LoanRepaymentService $repaymentService,
+        private readonly AuditLogger $auditLogger,
+    ) {}
+
     public function index(Request $request): View
     {
         $user = $request->user();
@@ -77,10 +85,11 @@ class LoanController extends Controller
         $this->authorizeReporting();
 
         $data = $this->loanReportingData();
-        $filename = 'loan-report-'.now()->format('Y-m-d').'.pdf';
+        $now = $this->businessNow();
+        $filename = 'loan-report-'.$now->format('Y-m-d').'.pdf';
 
         $pdf = Pdf::loadView('loans.reporting-pdf', $data + [
-            'generatedAt' => now(),
+            'generatedAt' => $now,
         ])->setPaper('a4', 'landscape');
 
         return $pdf->download($filename);
@@ -127,7 +136,36 @@ class LoanController extends Controller
             'loan_ids.*' => ['integer', 'exists:employee_loans,id'],
         ]);
 
-        EmployeeLoan::whereIn('id', $data['loan_ids'])->delete();
+        DB::transaction(function () use ($request, $data): void {
+            $loans = EmployeeLoan::query()
+                ->with('installments')
+                ->lockForUpdate()
+                ->whereIn('id', $data['loan_ids'])
+                ->get();
+
+            $blocked = $loans->filter(function (EmployeeLoan $loan): bool {
+                $hasPaidInstallments = $loan->installments->contains(
+                    fn (EmployeeLoanInstallment $installment): bool => (float) $installment->paid_amount > 0
+                );
+
+                return ! in_array($loan->status, ['draft', 'cancelled'], true) || $hasPaidInstallments;
+            });
+
+            if ($blocked->isNotEmpty()) {
+                throw ValidationException::withMessages([
+                    'loan_ids' => 'Only draft or cancelled loans with zero recorded repayments can be deleted.',
+                ]);
+            }
+
+            foreach ($loans as $loan) {
+                $oldValues = [
+                    'loan_number' => $loan->loan_number,
+                    'status' => $loan->status,
+                ];
+                $loan->delete();
+                $this->auditLogger->log('loan.deleted', $loan, $oldValues, null, $request);
+            }
+        });
 
         return back()->with('status', 'Selected loans deleted.');
     }
@@ -224,6 +262,7 @@ class LoanController extends Controller
             : $user->employee->loadMissing('workInformation');
         $action = $request->string('action', 'draft')->toString();
 
+        $now = $this->businessNow();
         $loan = EmployeeLoan::create([
             'loan_number' => '/',
             'employee_id' => $employee->id,
@@ -240,7 +279,7 @@ class LoanController extends Controller
             'total_paid_amount' => 0,
             'balance_amount' => $data['loan_amount'],
             'notes' => $data['notes'] ?? null,
-            'submitted_at' => $action === 'submit' ? now() : null,
+            'submitted_at' => $action === 'submit' ? $now : null,
             'submitted_by' => $action === 'submit' ? $this->actorName() : null,
             'submitted_ip' => $action === 'submit' ? $request->ip() : null,
         ]);
@@ -278,7 +317,7 @@ class LoanController extends Controller
 
         $pdf = Pdf::loadView('loans.loan-report-pdf', [
             'loan' => $loan,
-            'generatedAt' => now(),
+            'generatedAt' => $this->businessNow(),
         ])->setPaper('a4');
 
         return $pdf->download($filename);
@@ -315,6 +354,7 @@ class LoanController extends Controller
             : $user->employee->loadMissing('workInformation');
         $action = $request->string('action', 'draft')->toString();
 
+        $now = $this->businessNow();
         $loan->update([
             'employee_id' => $employee->id,
             'department_id' => $employee->workInformation?->department_id,
@@ -330,7 +370,7 @@ class LoanController extends Controller
             'total_paid_amount' => 0,
             'balance_amount' => $data['loan_amount'],
             'notes' => $data['notes'] ?? null,
-            'submitted_at' => $action === 'submit' ? now() : $loan->submitted_at,
+            'submitted_at' => $action === 'submit' ? $now : $loan->submitted_at,
             'submitted_by' => $action === 'submit' ? $this->actorName() : $loan->submitted_by,
             'submitted_ip' => $action === 'submit' ? $request->ip() : $loan->submitted_ip,
         ]);
@@ -388,7 +428,7 @@ class LoanController extends Controller
 
         $loan->update([
             'status' => 'submitted',
-            'submitted_at' => now(),
+            'submitted_at' => $this->businessNow(),
             'submitted_by' => $this->actorName(),
             'submitted_ip' => request()->ip(),
         ]);
@@ -406,18 +446,42 @@ class LoanController extends Controller
             'journal' => ['required', 'string', 'max:120'],
         ]);
 
-        if ($loan->installments()->count() === 0) {
-            $this->buildInstallments($loan);
-        }
+        DB::transaction(function () use ($request, $loan, $data): void {
+            $locked = EmployeeLoan::query()->lockForUpdate()->findOrFail($loan->id);
 
-        $loan->update([
-            ...$data,
-            'status' => 'approved',
-            'approved_at' => now(),
-            'approved_by' => $this->actorName(),
-            'approved_ip' => $request->ip(),
-        ]);
-        $this->syncLoanTotals($loan);
+            if ($locked->employee_id === $request->user()?->employee?->id && ! $request->user()?->isSuperAdmin()) {
+                abort(403, 'You cannot approve your own loan request.');
+            }
+
+            if ($locked->status !== 'submitted') {
+                throw ValidationException::withMessages([
+                    'status' => "Only submitted loans can be approved (current status: {$locked->status}).",
+                ]);
+            }
+
+            if ($locked->installments()->count() === 0) {
+                $this->buildInstallments($locked);
+            }
+
+            $oldStatus = $locked->status;
+            $locked->update([
+                ...$data,
+                'status' => 'approved',
+                'approved_at' => $this->businessNow(),
+                'approved_by' => $this->actorName(),
+                'approved_ip' => $request->ip(),
+            ]);
+
+            $this->repaymentService->syncLoanTotals($locked);
+
+            $this->auditLogger->log(
+                'loan.approved',
+                $locked,
+                ['status' => $oldStatus],
+                ['status' => 'approved'],
+                $request
+            );
+        });
 
         return back()->with('status', 'Loan approved.');
     }
@@ -425,17 +489,6 @@ class LoanController extends Controller
     public function storeRepayment(Request $request, EmployeeLoanInstallment $installment): RedirectResponse
     {
         $this->authorizePayrollManager();
-
-        $installment->load('loan');
-        $loan = $installment->loan;
-
-        if (! in_array($loan->status, ['approved', 'paid'], true)) {
-            return back()->with('status', 'Only approved loans can receive repayments.');
-        }
-
-        if ($installment->status === 'paid' || (float) $installment->remaining_amount <= 0) {
-            return back()->with('status', 'This installment is already fully paid.');
-        }
 
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'min:0.01'],
@@ -445,30 +498,33 @@ class LoanController extends Controller
             'repayment_notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $amount = round((float) $data['amount'], 2);
-        $remainingBefore = round((float) $installment->remaining_amount, 2);
+        DB::transaction(function () use ($request, $installment, $data): void {
+            $updated = $this->repaymentService->recordInstallmentRepayment(
+                installment: $installment,
+                amount: (float) $data['amount'],
+                paymentMethod: $data['payment_method'] ?? null,
+                notes: $data['repayment_notes'] ?? null,
+                actorUserId: $request->user()?->id,
+                actorIp: $request->ip(),
+                paidDate: Carbon::parse($data['paid_date'], $this->businessTimezone()),
+                paymentReference: $data['payment_reference'] ?? null,
+                actorName: $this->actorName(),
+            );
 
-        if ($amount > $remainingBefore) {
-            return back()->withErrors(['amount' => 'Repayment cannot be greater than the remaining installment amount.'])->withInput();
-        }
-
-        $paidAmount = round((float) $installment->paid_amount + $amount, 2);
-        $remainingAmount = max(0, round((float) $installment->amount - $paidAmount, 2));
-
-        $installment->update([
-            'paid_amount' => $paidAmount,
-            'remaining_amount' => $remainingAmount,
-            'status' => $remainingAmount <= 0 ? 'paid' : 'partial',
-            'paid_date' => $data['paid_date'],
-            'payment_method' => $data['payment_method'] ?? null,
-            'payment_reference' => $data['payment_reference'] ?? null,
-            'repayment_notes' => $data['repayment_notes'] ?? null,
-            'repaid_at' => now(),
-            'repaid_by' => $this->actorName(),
-            'repaid_ip' => $request->ip(),
-        ]);
-
-        $this->syncLoanTotals($loan);
+            $this->auditLogger->log(
+                'loan.repayment_recorded',
+                $updated,
+                null,
+                [
+                    'employee_loan_id' => $updated->employee_loan_id,
+                    'amount' => round((float) $data['amount'], 2),
+                    'payment_method' => $data['payment_method'] ?? null,
+                    'status' => $updated->status,
+                    'remaining_amount' => (float) $updated->remaining_amount,
+                ],
+                $request
+            );
+        });
 
         return back()->with('status', 'Repayment recorded.');
     }
@@ -478,13 +534,33 @@ class LoanController extends Controller
         $this->authorizePayrollManager();
 
         $data = $request->validate(['refusal_reason' => ['nullable', 'string', 'max:1000']]);
-        $loan->update([
-            'status' => 'refused',
-            'refusal_reason' => $data['refusal_reason'] ?? null,
-            'refused_at' => now(),
-            'refused_by' => $this->actorName(),
-            'refused_ip' => $request->ip(),
-        ]);
+
+        DB::transaction(function () use ($request, $loan, $data): void {
+            $locked = EmployeeLoan::query()->lockForUpdate()->findOrFail($loan->id);
+
+            if ($locked->status !== 'submitted') {
+                throw ValidationException::withMessages([
+                    'status' => "Only submitted loans can be refused (current status: {$locked->status}).",
+                ]);
+            }
+
+            $oldStatus = $locked->status;
+            $locked->update([
+                'status' => 'refused',
+                'refusal_reason' => $data['refusal_reason'] ?? null,
+                'refused_at' => $this->businessNow(),
+                'refused_by' => $this->actorName(),
+                'refused_ip' => $request->ip(),
+            ]);
+
+            $this->auditLogger->log(
+                'loan.refused',
+                $locked,
+                ['status' => $oldStatus],
+                ['status' => 'refused', 'refusal_reason' => $data['refusal_reason'] ?? null],
+                $request
+            );
+        });
 
         return back()->with('status', 'Loan refused.');
     }
@@ -495,36 +571,59 @@ class LoanController extends Controller
 
         $canManageLoans = $this->canManagePayrollLoans($request->user());
 
-        if (! $canManageLoans && ! in_array($loan->status, ['draft', 'submitted'], true)) {
-            abort(403, 'Only draft or submitted loans can be cancelled.');
-        }
+        $redirectStatus = DB::transaction(function () use ($request, $loan, $canManageLoans): string {
+            $locked = EmployeeLoan::query()->lockForUpdate()->findOrFail($loan->id);
 
-        if (in_array($loan->status, ['paid', 'refused', 'cancelled'], true)) {
-            return back()->with('status', 'This loan cannot be cancelled in its current state.');
-        }
+            if (! $canManageLoans && ! in_array($locked->status, ['draft', 'submitted'], true)) {
+                abort(403, 'Only draft or submitted loans can be cancelled.');
+            }
 
-        $loan->update([
-            'status' => 'cancelled',
-            'cancelled_at' => now(),
-            'cancelled_by' => $this->actorName(),
-            'cancelled_ip' => $request->ip(),
-        ]);
+            if (in_array($locked->status, ['paid', 'refused', 'cancelled'], true)) {
+                return 'This loan cannot be cancelled in its current state.';
+            }
 
-        return back()->with('status', 'Loan cancelled.');
+            $oldStatus = $locked->status;
+            $locked->update([
+                'status' => 'cancelled',
+                'cancelled_at' => $this->businessNow(),
+                'cancelled_by' => $this->actorName(),
+                'cancelled_ip' => $request->ip(),
+            ]);
+
+            $this->auditLogger->log(
+                'loan.cancelled',
+                $locked,
+                ['status' => $oldStatus],
+                ['status' => 'cancelled'],
+                $request
+            );
+
+            return 'Loan cancelled.';
+        });
+
+        return back()->with('status', $redirectStatus);
     }
 
     private function validateLoan(Request $request): array
     {
+        $settings = $this->loanSettings();
+        $minAmount = max(1.0, (float) ($settings->minimum_loan_amount ?? 1));
+        $loanAmountRules = ['required', 'numeric', 'min:'.$minAmount];
+
+        if ($settings->maximum_loan_amount !== null) {
+            $loanAmountRules[] = 'max:'.(float) $settings->maximum_loan_amount;
+        }
+
         return $request->validate([
             'employee_id' => ['required', 'exists:employees,id'],
             'request_date' => ['required', 'date'],
-            'loan_amount' => ['required', 'numeric', 'min:1'],
-            'number_of_installments' => ['required', 'integer', 'min:1'],
+            'loan_amount' => $loanAmountRules,
+            'number_of_installments' => ['required', 'integer', 'min:1', 'max:120'],
             'payment_start_date' => ['required', 'date'],
             'company_id' => ['nullable', 'exists:companies,id'],
             'currency_code' => ['nullable', 'string', 'max:10'],
             'notes' => ['nullable', 'string'],
-            'installments' => ['nullable', 'array'],
+            'installments' => ['nullable', 'array', 'max:120'],
             'installments.*.payment_date' => ['nullable', 'date'],
             'installments.*.amount' => ['nullable', 'numeric', 'min:0'],
         ]);
@@ -600,23 +699,7 @@ class LoanController extends Controller
 
     private function syncLoanTotals(EmployeeLoan $loan): void
     {
-        $loan->load('installments');
-
-        $totalAmount = round($loan->installments->sum(fn (EmployeeLoanInstallment $installment) => (float) $installment->amount), 2);
-        $totalPaid = round($loan->installments->sum(fn (EmployeeLoanInstallment $installment) => (float) $installment->paid_amount), 2);
-        $balance = max(0, round($totalAmount - $totalPaid, 2));
-        $status = $loan->status;
-
-        if (in_array($loan->status, ['approved', 'paid'], true)) {
-            $status = $balance <= 0 ? 'paid' : 'approved';
-        }
-
-        $loan->update([
-            'total_amount' => $totalAmount > 0 ? $totalAmount : $loan->loan_amount,
-            'total_paid_amount' => $totalPaid,
-            'balance_amount' => $balance,
-            'status' => $status,
-        ]);
+        $this->repaymentService->syncLoanTotals($loan);
     }
 
     private function loanReportingData(): array
@@ -626,7 +709,7 @@ class LoanController extends Controller
             ->whereHas('loan', fn ($query) => $query->whereIn('status', ['approved', 'paid']))
             ->get();
 
-        $today = now()->toDateString();
+        $today = $this->businessNow()->toDateString();
         $unpaidInstallments = $installments->filter(fn (EmployeeLoanInstallment $installment) => $installment->status !== 'paid');
         $paidInstallments = $installments->filter(fn (EmployeeLoanInstallment $installment) => (float) $installment->paid_amount > 0);
 
@@ -695,7 +778,19 @@ class LoanController extends Controller
 
     private function actorName(): string
     {
-        return auth()->user()?->name ?? 'Mitchell Admin';
+        return auth()->user()?->name ?? 'System';
+    }
+
+    private function businessTimezone(): string
+    {
+        $timezone = config('app.timezone', 'Asia/Kolkata');
+
+        return is_string($timezone) && trim($timezone) !== '' ? trim($timezone) : 'Asia/Kolkata';
+    }
+
+    private function businessNow(): Carbon
+    {
+        return Carbon::now($this->businessTimezone());
     }
 
     private function isPayrollAdmin(?User $user): bool

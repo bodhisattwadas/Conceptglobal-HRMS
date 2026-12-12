@@ -9,12 +9,12 @@ use App\Models\ProjectTask;
 use App\Models\Timesheet;
 use App\Models\TimesheetSetting;
 use App\Models\User;
+use App\Services\AuditLogger;
 use App\Services\TimesheetProgressService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -22,8 +22,6 @@ class DesktopTimesheetController extends Controller
 {
     public function login(Request $request): JsonResponse
     {
-        $this->ensureDesktopSchema();
-
         $credentials = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
@@ -49,9 +47,16 @@ class DesktopTimesheetController extends Controller
         $user->forceFill([
             'desktop_api_token_hash' => hash('sha256', $token),
             'desktop_api_token_last_used_at' => now(),
-            'desktop_last_login_machine_ip' => $credentials['machine']['ip'] ?? null,
+            'desktop_last_login_machine_ip' => $credentials['machine']['ip'] ?? $request->ip(),
             'desktop_last_login_machine_mac' => $credentials['machine']['mac'] ?? null,
         ])->save();
+
+        app(AuditLogger::class)->log('desktop.login', $user, null, [
+            'employee_id' => $employee->id,
+            'machine_ip' => $credentials['machine']['ip'] ?? null,
+            'machine_mac' => $credentials['machine']['mac'] ?? null,
+            'server_ip' => $request->ip(),
+        ], $request);
 
         return response()->json([
             'token_type' => 'Bearer',
@@ -94,16 +99,41 @@ class DesktopTimesheetController extends Controller
     {
         [, $employee] = $this->authenticatedEmployee($request);
 
-        $rows = Timesheet::query()
+        $filters = $request->validate([
+            'from_date' => ['nullable', 'date'],
+            'to_date' => array_values(array_filter([
+                'nullable',
+                'date',
+                $request->filled('from_date') ? 'after_or_equal:from_date' : null,
+            ])),
+            'status' => ['nullable', 'string', 'max:40'],
+            'per_page' => ['nullable', 'integer'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        $perPage = max(1, min(200, (int) ($filters['per_page'] ?? 50)));
+
+        $paginator = Timesheet::query()
             ->with('project', 'task')
             ->where('employee_id', $employee->id)
+            ->when(! empty($filters['from_date']), fn ($query) => $query->whereDate('date', '>=', $filters['from_date']))
+            ->when(! empty($filters['to_date']), fn ($query) => $query->whereDate('date', '<=', $filters['to_date']))
+            ->when(! empty($filters['status']), fn ($query) => $query->where('status', $filters['status']))
             ->latest('date')
             ->latest('id')
-            ->get()
-            ->map(fn (Timesheet $timesheet): array => $this->timesheetPayload($timesheet));
+            ->paginate($perPage);
 
         return response()->json([
-            'timesheets' => $rows,
+            'timesheets' => $paginator->getCollection()
+                ->map(fn (Timesheet $timesheet): array => $this->timesheetPayload($timesheet))
+                ->values()
+                ->all(),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
         ]);
     }
 
@@ -213,8 +243,8 @@ class DesktopTimesheetController extends Controller
             'project_id' => $data['project_id'],
             'project_task_id' => $data['project_task_id'] ?? null,
             'date' => $data['date'],
-            'start_time' => $this->normalizeTime($data['start_time'] ?? null),
-            'end_time' => $this->normalizeTime($data['end_time'] ?? null),
+            'start_time' => $this->normalizeTime($data['start_time'] ?? null, 'start_time'),
+            'end_time' => $this->normalizeTime($data['end_time'] ?? null, 'end_time'),
             'hours_spent' => $data['hours_spent'],
             'timer_elapsed_seconds' => $data['timer_elapsed_seconds'] ?? 0,
             'timer_logs' => $data['timer_logs'] ?? [],
@@ -225,7 +255,7 @@ class DesktopTimesheetController extends Controller
             'submitted_by' => $isFinalSubmit ? $employee->user_id : null,
             'source' => 'desktop',
             'desktop_uuid' => $desktopUuid,
-            'desktop_submitted_machine_ip' => $isFinalSubmit ? ($data['machine']['ip'] ?? null) : $existingTimesheet?->desktop_submitted_machine_ip,
+            'desktop_submitted_machine_ip' => $isFinalSubmit ? ($data['machine']['ip'] ?? $request->ip()) : $existingTimesheet?->desktop_submitted_machine_ip,
             'desktop_submitted_machine_mac' => $isFinalSubmit ? ($data['machine']['mac'] ?? null) : $existingTimesheet?->desktop_submitted_machine_mac,
         ];
 
@@ -234,6 +264,16 @@ class DesktopTimesheetController extends Controller
             $timesheet = $existingTimesheet->refresh();
         } else {
             $timesheet = Timesheet::query()->create($payload);
+        }
+
+        if ($isFinalSubmit) {
+            app(AuditLogger::class)->log('desktop.timesheet.submitted', $timesheet, null, [
+                'employee_id' => $employee->id,
+                'desktop_uuid' => $timesheet->desktop_uuid,
+                'machine_ip' => $data['machine']['ip'] ?? null,
+                'machine_mac' => $data['machine']['mac'] ?? null,
+                'server_ip' => $request->ip(),
+            ], $request);
         }
 
         $progress->recalculateTask($timesheet->task);
@@ -270,18 +310,45 @@ class DesktopTimesheetController extends Controller
         ]);
     }
 
+    public function logout(Request $request): JsonResponse
+    {
+        [$user] = $this->authenticatedEmployee($request);
+
+        $user->forceFill([
+            'desktop_api_token_hash' => null,
+            'desktop_api_token_last_used_at' => null,
+        ])->save();
+
+        app(AuditLogger::class)->log('desktop.logout', $user, null, [
+            'server_ip' => $request->ip(),
+        ], $request);
+
+        return response()->json([
+            'message' => 'Logged out.',
+        ]);
+    }
+
     private function authenticatedEmployee(Request $request): array
     {
-        $this->ensureDesktopSchema();
-
-        $token = Str::after($request->header('Authorization', ''), 'Bearer ');
-        abort_if($token === '', 401, 'Missing bearer token.');
+        $token = $request->bearerToken();
+        abort_if(! is_string($token) || $token === '', 401, 'Missing bearer token.');
 
         $user = User::query()
             ->where('desktop_api_token_hash', hash('sha256', $token))
             ->first();
 
         abort_if(! $user, 401, 'Invalid bearer token.');
+
+        $ttlDays = max(1, (int) config('auth.desktop_token_ttl_days', 30));
+        if ($user->desktop_api_token_last_used_at !== null
+            && $user->desktop_api_token_last_used_at->lt(now()->subDays($ttlDays))) {
+            $user->forceFill([
+                'desktop_api_token_hash' => null,
+                'desktop_api_token_last_used_at' => null,
+            ])->save();
+
+            abort(401, 'Token expired. Please login again.');
+        }
 
         $user->forceFill(['desktop_api_token_last_used_at' => now()])->save();
 
@@ -344,36 +411,40 @@ class DesktopTimesheetController extends Controller
         ];
     }
 
-    private function normalizeTime(?string $value): ?string
+    private function normalizeTime(?string $value, string $field = 'start_time'): ?string
     {
-        if (! $value) {
+        if ($value === null || trim($value) === '') {
             return null;
         }
 
+        $trimmed = trim($value);
+
         foreach (['H:i', 'H:i:s', 'h:i A', 'h:i:s A'] as $format) {
             try {
-                return Carbon::createFromFormat($format, trim($value))->format('H:i:s');
+                $parsed = Carbon::createFromFormat($format, $trimmed);
+                $errors = Carbon::getLastErrors();
+                $hasErrors = is_array($errors)
+                    && (($errors['warning_count'] ?? 0) > 0 || ($errors['error_count'] ?? 0) > 0);
+                if ($parsed !== false && ! $hasErrors) {
+                    return $parsed->format('H:i:s');
+                }
             } catch (\Throwable) {
                 //
             }
         }
 
-        return Carbon::parse($value)->format('H:i:s');
-    }
+        if (preg_match('/^\d+:\d+(?::\d+)?$/', $trimmed) === 1) {
+            throw ValidationException::withMessages([
+                $field => 'Invalid time format.',
+            ]);
+        }
 
-    private function ensureDesktopSchema(): void
-    {
-        abort_unless(
-            Schema::hasColumn('users', 'desktop_api_token_hash')
-                && Schema::hasColumn('users', 'desktop_api_token_last_used_at')
-                && Schema::hasColumn('users', 'desktop_last_login_machine_ip')
-                && Schema::hasColumn('users', 'desktop_last_login_machine_mac')
-                && Schema::hasColumn('timesheets', 'desktop_uuid')
-                && Schema::hasColumn('timesheets', 'desktop_submitted_machine_ip')
-                && Schema::hasColumn('timesheets', 'desktop_submitted_machine_mac')
-                && Schema::hasColumn('timesheet_settings', 'desktop_timer_timeout_seconds'),
-            503,
-            'Desktop API database migrations are not applied. Run php artisan migrate.'
-        );
+        try {
+            return Carbon::parse($trimmed)->format('H:i:s');
+        } catch (\Throwable) {
+            throw ValidationException::withMessages([
+                $field => 'Invalid time format.',
+            ]);
+        }
     }
 }

@@ -13,13 +13,17 @@ class AccountingEmployeesSeeder extends Seeder
 {
     public function run(): void
     {
+        if (app()->isProduction()) {
+            throw new \RuntimeException('AccountingEmployeesSeeder cannot run in production.');
+        }
+
         $department = Department::firstOrCreate(
             ['name' => 'Accounting'],
             ['is_active' => true]
         );
 
         $company = Company::firstOrCreate(
-            ['name' => 'Concept Global Accounting'],
+            ['name' => 'Sample Accounting Org'],
             ['is_active' => true]
         );
 
@@ -38,24 +42,24 @@ class AccountingEmployeesSeeder extends Seeder
             });
 
         $employees = [
-            ['Shambhu', 'Jha', 'shambhuj@conceptglobal.co.in', 'Director'],
-            ['Priya', 'Shaw', 'priyas@conceptglobal.co.in', 'VP'],
-            ['Ayan', 'Dey', 'ayand@conceptglobal.co.in', 'Sr. Acc. Mgr'],
-            ['Avijit', 'Chowdhury', 'avijitc@conceptglobal.co.in', 'Sr. Acc. Mgr'],
-            ['Priya', 'Dhara', 'priyad@conceptglobal.co.in', 'HR. Exc'],
-            ['Manisha', 'Shaw', 'manishas@conceptglobal.co.in', null],
-            ['Sreeparna', 'Bose', 'sreeparnab@conceptglobal.co.in', null],
-            ['Sourav', 'Chakraborty', 'souravc@conceptglobal.co.in', null],
-            ['Vivekananda', 'Roy', 'vivekanandar@conceptglobal.co.in', null],
-            ['Swara Sree', 'Mishra', 'swaram@conceptglobal.co.in', null],
-            ['Sujit', 'Giri', 'sujitg@conceptglobal.co.in', null],
-            ['Sabyasachi', 'Halder', 'sabyasachih@conceptglobal.co.in', null],
-            ['Parna', 'Saha', 'parnas@conceptglobal.co.in', null],
-            ['Soma', 'Ganguly', 'somag@conceptglobal.co.in', null],
-            ['Shreyosh', 'Mukherjee', 'shreyoshm@conceptglobal.co.in', null],
-            ['Srikanta', 'Mukherjee', 'srikantam@conceptglobal.co.in', null],
-            ['Shreya', 'Yadav', 'shreyay@conceptglobal.co.in', null],
-            ['Sayan', 'Das', 'sayand@conceptglobal.co.in', null],
+            ['Aarav', 'Mehta', 'employee01@hrms.example', 'Director'],
+            ['Neha', 'Verma', 'employee02@hrms.example', 'VP'],
+            ['Rohan', 'Kapoor', 'employee03@hrms.example', 'Sr. Acc. Mgr'],
+            ['Vikram', 'Nair', 'employee04@hrms.example', 'Sr. Acc. Mgr'],
+            ['Pooja', 'Iyer', 'employee05@hrms.example', 'HR. Exc'],
+            ['Kavita', 'Patel', 'employee06@hrms.example', null],
+            ['Sneha', 'Rao', 'employee07@hrms.example', null],
+            ['Arjun', 'Menon', 'employee08@hrms.example', null],
+            ['Dev', 'Sharma', 'employee09@hrms.example', null],
+            ['Tanya', 'Joshi', 'employee10@hrms.example', null],
+            ['Karan', 'Bhatia', 'employee11@hrms.example', null],
+            ['Nikhil', 'Malhotra', 'employee12@hrms.example', null],
+            ['Riya', 'Kulkarni', 'employee13@hrms.example', null],
+            ['Meera', 'Desai', 'employee14@hrms.example', null],
+            ['Aditya', 'Saxena', 'employee15@hrms.example', null],
+            ['Pranav', 'Tiwari', 'employee16@hrms.example', null],
+            ['Ananya', 'Chopra', 'employee17@hrms.example', null],
+            ['Siddharth', 'Banerjee', 'employee18@hrms.example', null],
         ];
 
         foreach ($employees as [$firstName, $lastName, $email, $positionName]) {

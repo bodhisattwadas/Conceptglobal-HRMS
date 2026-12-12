@@ -20,6 +20,9 @@ class ExampleTest extends TestCase
         $response = $this->get('/');
 
         $response->assertStatus(200);
-        $response->assertSee('Horilla HRMS');
+        $response->assertSee('Concept HRMS');
+
+        auth()->logout();
+        $this->get('/login')->assertStatus(200)->assertSee('Sign in to continue.');
     }
 }

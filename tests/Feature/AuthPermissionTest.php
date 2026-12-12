@@ -83,6 +83,7 @@ class AuthPermissionTest extends TestCase
     public function test_employee_can_upload_own_profile_image_and_documents(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
 
         $user = User::factory()->create(['access_level' => 'employee']);
         $employee = Employee::create([
@@ -108,12 +109,15 @@ class AuthPermissionTest extends TestCase
 
         $employee->refresh();
 
-        $this->assertStringStartsWith('/storage/employees/Anita-Oliver-'.$employee->id.'/photo/profile-', $employee->profile_photo_url);
+        $this->assertStringStartsWith('/storage/employees/anita-oliver-'.$employee->id.'/photo/profile-', $employee->profile_photo_url);
         Storage::disk('public')->assertExists(str_replace('/storage/', '', $employee->profile_photo_url));
-        Storage::disk('public')->assertExists($employee->cv_file_path);
+        Storage::disk('local')->assertExists($employee->cv_file_path);
+        Storage::disk('public')->assertMissing($employee->cv_file_path);
         $this->assertSame('PAN Card', $employee->related_document_paths[0]['type']);
-        Storage::disk('public')->assertExists($employee->related_document_paths[0]['path']);
+        Storage::disk('local')->assertExists($employee->related_document_paths[0]['path']);
+        Storage::disk('public')->assertMissing($employee->related_document_paths[0]['path']);
     }
+
     public function test_payroll_module_permission_allows_payroll_without_employee_module_access(): void
     {
         $user = User::factory()->create([
@@ -171,4 +175,3 @@ class AuthPermissionTest extends TestCase
         ]);
     }
 }
-

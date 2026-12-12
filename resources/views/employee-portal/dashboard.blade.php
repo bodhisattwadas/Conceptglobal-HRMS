@@ -6,7 +6,10 @@
         <h1 class="h4 mb-1">{{ $employee->full_name }}</h1>
         <div class="text-secondary">{{ $employee->workInformation?->department?->name ?? 'Employee' }}</div>
     </div>
-    <a href="{{ route('employee.profile.edit') }}" class="btn btn-outline-primary">Edit Profile</a>
+    <div class="d-flex gap-2">
+        <a href="{{ route('employee.payslips.index') }}" class="btn btn-outline-secondary">My Payslips</a>
+        <a href="{{ route('employee.profile.edit') }}" class="btn btn-outline-primary">Edit Profile</a>
+    </div>
 </div>
 
 <div class="row g-3 mb-4">

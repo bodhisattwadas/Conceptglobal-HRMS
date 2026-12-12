@@ -24,7 +24,9 @@ class LateArrivalService
             return trim($timezone);
         }
 
-        return (string) config('app.timezone', 'UTC');
+        $appTimezone = config('app.timezone', 'Asia/Kolkata');
+
+        return is_string($appTimezone) && trim($appTimezone) !== '' ? trim($appTimezone) : 'Asia/Kolkata';
     }
 
     public function evaluate(CarbonInterface $checkInAt, Employee $employee, string $workMode = 'office'): array

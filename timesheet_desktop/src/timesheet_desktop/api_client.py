@@ -6,11 +6,33 @@ import socket
 from typing import Any
 import uuid
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+
+LOCAL_HTTP_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 class ApiError(RuntimeError):
     pass
+
+
+def validate_base_url(base_url: str) -> str:
+    cleaned = base_url.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+
+    if not scheme or not parsed.netloc:
+        raise ApiError("Invalid Laravel API URL.")
+
+    if scheme == "https":
+        return cleaned
+
+    if scheme == "http" and host in LOCAL_HTTP_HOSTS:
+        return cleaned
+
+    raise ApiError("Insecure HTTP URLs are only allowed for localhost development; use HTTPS.")
 
 
 @dataclass
@@ -22,7 +44,7 @@ class ApiSession:
 
 class LaravelTimesheetApi:
     def __init__(self, base_url: str) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url = validate_base_url(base_url)
         self.session: ApiSession | None = None
 
     def login(self, email: str, password: str) -> ApiSession:
@@ -47,6 +69,12 @@ class LaravelTimesheetApi:
 
     def delete_timesheet(self, timesheet_id: int) -> None:
         self._request("DELETE", f"/api/desktop/timesheets/{timesheet_id}")
+
+    def logout(self) -> None:
+        try:
+            self._request("POST", "/api/desktop/logout")
+        finally:
+            self.session = None
 
     def _request(
         self,

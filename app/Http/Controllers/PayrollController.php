@@ -3,15 +3,20 @@
 namespace App\Http\Controllers;
 
 use App\Models\Employee;
+use App\Models\EmployeeLoan;
+use App\Models\EmployeeLoanInstallment;
 use App\Models\PayrollContract;
 use App\Models\PayrollContributionRegister;
 use App\Models\PayrollDeduction;
 use App\Models\PayrollPayslip;
 use App\Models\PayrollPayslipBatch;
+use App\Models\PayrollReimbursement;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
 use App\Models\PayrollSalaryStructureRule;
 use App\Models\PayrollSetting;
+use App\Services\AuditLogger;
+use App\Services\LoanRepaymentService;
 use App\Services\Payroll\PayslipSnapshotService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
@@ -26,6 +31,7 @@ class PayrollController extends Controller
     {
         return view('payroll.contract-form', [
             'employees' => Employee::with('workInformation.department', 'workInformation.jobPosition')->orderBy('first_name')->get(),
+            'salaryStructures' => PayrollSalaryStructure::orderBy('name')->get(),
         ]);
     }
 
@@ -51,6 +57,14 @@ class PayrollController extends Controller
             'department_id' => $employee->workInformation?->department_id,
             'job_position_id' => $employee->workInformation?->job_position_id,
         ]);
+
+        app(AuditLogger::class)->log(
+            'payroll.contract.created',
+            $contract,
+            null,
+            $contract->toArray(),
+            $request,
+        );
 
         return redirect()->route('payroll.contracts.show', $contract)->with('status', 'Payroll contract created.');
     }
@@ -82,8 +96,21 @@ class PayrollController extends Controller
 
     public function storeStructure(Request $request): RedirectResponse
     {
-        $structure = PayrollSalaryStructure::create($this->validateStructure($request));
-        $this->syncStructureRules($request, $structure);
+        $structureData = $this->validateStructure($request);
+        $rulesData = $this->validateStructureRules($request);
+
+        DB::transaction(function () use ($request, $structureData, $rulesData): void {
+            $structure = PayrollSalaryStructure::create($structureData);
+            $this->syncStructureRules($request, $structure, $rulesData);
+
+            app(AuditLogger::class)->log(
+                'payroll.structure.created',
+                $structure,
+                null,
+                $structure->fresh()->toArray(),
+                $request,
+            );
+        });
 
         return redirect()->route('payroll.structures.index')->with('status', 'Salary structure created.');
     }
@@ -101,8 +128,22 @@ class PayrollController extends Controller
 
     public function updateStructure(Request $request, PayrollSalaryStructure $structure): RedirectResponse
     {
-        $structure->update($this->validateStructure($request, $structure));
-        $this->syncStructureRules($request, $structure);
+        $structureData = $this->validateStructure($request, $structure);
+        $rulesData = $this->validateStructureRules($request);
+
+        DB::transaction(function () use ($request, $structure, $structureData, $rulesData): void {
+            $oldValues = $structure->toArray();
+            $structure->update($structureData);
+            $this->syncStructureRules($request, $structure, $rulesData);
+
+            app(AuditLogger::class)->log(
+                'payroll.structure.updated',
+                $structure,
+                $oldValues,
+                $structure->fresh()->toArray(),
+                $request,
+            );
+        });
 
         return redirect()->route('payroll.structures.index')->with('status', 'Salary structure updated.');
     }
@@ -129,7 +170,15 @@ class PayrollController extends Controller
 
     public function storeRule(Request $request): RedirectResponse
     {
-        PayrollSalaryRule::create($this->validateRule($request));
+        $rule = PayrollSalaryRule::create($this->validateRule($request));
+
+        app(AuditLogger::class)->log(
+            'payroll.rule.created',
+            $rule,
+            null,
+            $rule->toArray(),
+            $request,
+        );
 
         return redirect()->route('payroll.rules.index')->with('status', 'Salary rule created.');
     }
@@ -144,7 +193,16 @@ class PayrollController extends Controller
 
     public function updateRule(Request $request, PayrollSalaryRule $rule): RedirectResponse
     {
+        $oldValues = $rule->toArray();
         $rule->update($this->validateRule($request, $rule));
+
+        app(AuditLogger::class)->log(
+            'payroll.rule.updated',
+            $rule,
+            $oldValues,
+            $rule->fresh()->toArray(),
+            $request,
+        );
 
         return redirect()->route('payroll.rules.show', $rule)->with('status', 'Salary rule updated.');
     }
@@ -182,28 +240,96 @@ class PayrollController extends Controller
 
     public function computeBatch(PayrollPayslipBatch $batch, PayslipSnapshotService $snapshots): RedirectResponse
     {
-        if ($batch->state === 'closed') {
-            return back()->with('status', 'Closed batch cannot be computed.');
+        if (in_array($batch->state, ['approved', 'closed'], true)) {
+            return back()->withErrors(['batch' => 'Approved or closed batches cannot be recomputed.']);
         }
 
-        $employees = Employee::with('workInformation.jobPosition', 'bankDetail')->orderBy('first_name')->get();
-        foreach ($employees as $employee) {
-            $slip = PayrollPayslip::firstOrCreate(
-                ['payroll_payslip_batch_id' => $batch->id, 'employee_id' => $employee->id],
-                [
-                    'reference' => 'SLIP'.str_pad((string) (PayrollPayslip::max('id') + 1), 4, '0', STR_PAD_LEFT),
-                    'name' => 'Salary Slip of '.$employee->full_name.' for '.optional($batch->date_from)->format('F-Y'),
-                    'date_from' => $batch->date_from,
-                    'date_to' => $batch->date_to,
-                    'status' => 'computed',
-                ]
+        $blocked = DB::transaction(function () use ($batch, $snapshots): bool {
+            $lockedBatch = PayrollPayslipBatch::query()->lockForUpdate()->findOrFail($batch->id);
+
+            if (in_array($lockedBatch->state, ['approved', 'closed'], true)) {
+                return true;
+            }
+
+            $oldState = $lockedBatch->state;
+            $dateFrom = $lockedBatch->date_from?->toDateString();
+            $dateTo = $lockedBatch->date_to?->toDateString();
+
+            $employees = Employee::with('workInformation.jobPosition', 'workInformation.company', 'bankDetail')
+                ->where(function ($query) use ($dateFrom): void {
+                    $query->where('is_active', true);
+
+                    if ($dateFrom !== null) {
+                        $query->orWhere(function ($resigned) use ($dateFrom): void {
+                            $resigned->where('is_active', false)
+                                ->whereNotNull('additional_info')
+                                ->whereNotNull('additional_info->resignation_date')
+                                ->where('additional_info->resignation_date', '!=', '')
+                                ->where('additional_info->resignation_date', '!=', 'null')
+                                ->where('additional_info->resignation_date', '>=', $dateFrom);
+                        });
+                    }
+                })
+                ->when($dateTo !== null, function ($query) use ($dateTo): void {
+                    $query->whereDoesntHave('workInformation', function ($workQuery) use ($dateTo): void {
+                        $workQuery->whereNotNull('date_joining')
+                            ->whereDate('date_joining', '>', $dateTo);
+                    });
+                })
+                ->orderBy('first_name')
+                ->get();
+
+            $existingReferences = PayrollPayslip::query()
+                ->lockForUpdate()
+                ->pluck('reference')
+                ->flip();
+            $nextSequence = ((int) PayrollPayslip::query()->max('id')) + 1;
+
+            foreach ($employees as $employee) {
+                $slip = PayrollPayslip::query()
+                    ->where('payroll_payslip_batch_id', $lockedBatch->id)
+                    ->where('employee_id', $employee->id)
+                    ->first();
+
+                if (! $slip) {
+                    do {
+                        $reference = 'SLIP'.str_pad((string) $nextSequence, 4, '0', STR_PAD_LEFT);
+                        $nextSequence++;
+                    } while ($existingReferences->has($reference));
+
+                    $existingReferences->put($reference, true);
+
+                    $slip = PayrollPayslip::create([
+                        'payroll_payslip_batch_id' => $lockedBatch->id,
+                        'employee_id' => $employee->id,
+                        'reference' => $reference,
+                        'name' => 'Salary Slip of '.$employee->full_name.' for '.optional($lockedBatch->date_from)->format('F-Y'),
+                        'date_from' => $lockedBatch->date_from,
+                        'date_to' => $lockedBatch->date_to,
+                        'status' => 'computed',
+                    ]);
+                }
+
+                $snapshots->persist($slip->setRelation('employee', $employee));
+            }
+
+            $lockedBatch->payslips()->where('status', 'draft')->update(['status' => 'computed']);
+            $lockedBatch->update(['state' => 'computed']);
+
+            app(AuditLogger::class)->log(
+                'payroll.batch.computed',
+                $lockedBatch,
+                ['state' => $oldState],
+                ['state' => 'computed', 'payslip_count' => $employees->count()],
+                request(),
             );
 
-            $snapshots->persist($slip->setRelation('employee', $employee));
-        }
+            return false;
+        });
 
-        $batch->payslips()->where('status', 'draft')->update(['status' => 'computed']);
-        $batch->update(['state' => 'computed']);
+        if ($blocked) {
+            return back()->withErrors(['batch' => 'Approved or closed batches cannot be recomputed.']);
+        }
 
         return back()->with('status', 'Payslips computed.');
     }
@@ -211,21 +337,42 @@ class PayrollController extends Controller
     public function approveBatch(PayrollPayslipBatch $batch): RedirectResponse
     {
         if (! in_array($batch->state, ['computed', 'approved'], true)) {
-            return back()->with('status', 'Compute payslips before approval.');
+            return back()->withErrors(['batch' => 'Compute payslips before approval.']);
         }
 
-        DB::transaction(function () use ($batch): void {
-            $batch->payslips()->update(['status' => 'approved']);
-            $batch->update(['state' => 'approved']);
+        $invalid = DB::transaction(function () use ($batch): bool {
+            $lockedBatch = PayrollPayslipBatch::query()->lockForUpdate()->findOrFail($batch->id);
 
-            $payslipIds = $batch->payslips()->pluck('id');
+            if (! in_array($lockedBatch->state, ['computed', 'approved'], true)) {
+                return true;
+            }
+
+            $oldState = $lockedBatch->state;
+            $lockedBatch->payslips()->update(['status' => 'approved']);
+            $lockedBatch->update(['state' => 'approved']);
+
+            $payslipIds = $lockedBatch->payslips()->pluck('id');
             if ($payslipIds->isNotEmpty()) {
                 PayrollDeduction::query()
                     ->whereIn('payroll_payslip_id', $payslipIds)
                     ->where('status', 'pending')
                     ->update(['status' => 'applied']);
             }
+
+            app(AuditLogger::class)->log(
+                'payroll.batch.approved',
+                $lockedBatch,
+                ['state' => $oldState],
+                ['state' => 'approved', 'payslip_count' => $payslipIds->count()],
+                request(),
+            );
+
+            return false;
         });
+
+        if ($invalid) {
+            return back()->withErrors(['batch' => 'Compute payslips before approval.']);
+        }
 
         return back()->with('status', 'All payslips approved.');
     }
@@ -233,11 +380,150 @@ class PayrollController extends Controller
     public function closeBatch(PayrollPayslipBatch $batch): RedirectResponse
     {
         if ($batch->state !== 'approved') {
-            return back()->with('status', 'Only approved batch can be closed.');
+            return back()->withErrors(['batch' => 'Only approved batch can be closed.']);
         }
 
-        $batch->payslips()->update(['status' => 'done']);
-        $batch->update(['state' => 'closed']);
+        $invalid = DB::transaction(function () use ($batch): bool {
+            $lockedBatch = PayrollPayslipBatch::query()->lockForUpdate()->findOrFail($batch->id);
+
+            if ($lockedBatch->state !== 'approved') {
+                return true;
+            }
+
+            $oldState = $lockedBatch->state;
+            $loanRepayments = app(LoanRepaymentService::class);
+            $auditLogger = app(AuditLogger::class);
+            $actor = auth()->user();
+            $request = request();
+
+            $payslips = $lockedBatch->payslips()->get();
+
+            foreach ($payslips as $payslip) {
+                $integrated = $payslip->calculation_snapshot['integrated'] ?? [];
+
+                $reimbursementIds = array_values(array_unique(array_filter(array_map(
+                    'intval',
+                    (array) ($integrated['reimbursement_ids'] ?? [])
+                ))));
+
+                if ($reimbursementIds !== []) {
+                    $reimbursements = PayrollReimbursement::query()
+                        ->whereIn('id', $reimbursementIds)
+                        ->lockForUpdate()
+                        ->get();
+
+                    foreach ($reimbursements as $reimbursement) {
+                        if ($reimbursement->status !== 'approved') {
+                            continue;
+                        }
+
+                        $reimbursement->update([
+                            'status' => 'paid',
+                            'paid_at' => now(),
+                        ]);
+
+                        $auditLogger->log(
+                            'payroll.reimbursement.paid',
+                            $reimbursement,
+                            ['status' => 'approved'],
+                            ['status' => 'paid', 'payroll_payslip_id' => $payslip->id],
+                            $request,
+                        );
+                    }
+                }
+
+                $scheduledMap = [];
+                foreach ((array) ($integrated['loan_installments'] ?? []) as $entry) {
+                    if (is_array($entry) && isset($entry['id'])) {
+                        $scheduledMap[(int) $entry['id']] = round((float) ($entry['scheduled_amount'] ?? 0), 2);
+                    }
+                }
+
+                $installmentIds = array_values(array_unique(array_filter(array_merge(
+                    array_keys($scheduledMap),
+                    array_map('intval', (array) ($integrated['loan_installment_ids'] ?? []))
+                ))));
+
+                foreach ($installmentIds as $installmentId) {
+                    $lockedInstallment = EmployeeLoanInstallment::query()
+                        ->lockForUpdate()
+                        ->find($installmentId);
+
+                    if (! $lockedInstallment) {
+                        continue;
+                    }
+
+                    $lockedLoan = EmployeeLoan::query()
+                        ->lockForUpdate()
+                        ->find($lockedInstallment->employee_loan_id);
+
+                    if (! $lockedLoan || $lockedLoan->status !== 'approved') {
+                        continue;
+                    }
+
+                    $remainingAmount = round((float) $lockedInstallment->remaining_amount, 2);
+                    if ($lockedInstallment->status === 'paid' || $remainingAmount <= 0) {
+                        continue;
+                    }
+
+                    $scheduledAmount = $scheduledMap[$installmentId] ?? $remainingAmount;
+                    $repaymentAmount = round(min($scheduledAmount, $remainingAmount), 2);
+
+                    if ($repaymentAmount <= 0) {
+                        continue;
+                    }
+
+                    $oldInstallmentValues = [
+                        'status' => $lockedInstallment->status,
+                        'paid_amount' => (float) $lockedInstallment->paid_amount,
+                        'remaining_amount' => $remainingAmount,
+                    ];
+
+                    $updatedInstallment = $loanRepayments->recordInstallmentRepayment(
+                        installment: $lockedInstallment,
+                        amount: $repaymentAmount,
+                        paymentMethod: 'salary_deduction',
+                        notes: 'Settled via payroll batch '.($lockedBatch->name ?: '#'.$lockedBatch->id).' ('.$payslip->reference.')',
+                        actorUserId: $actor?->id,
+                        actorIp: $request?->ip(),
+                        paidDate: $payslip->date_to ?? now(),
+                        paymentReference: $payslip->reference,
+                        actorName: $actor?->name,
+                    );
+
+                    $auditLogger->log(
+                        'loan.repayment.salary_deduction',
+                        $updatedInstallment,
+                        $oldInstallmentValues,
+                        [
+                            'status' => $updatedInstallment->status,
+                            'paid_amount' => (float) $updatedInstallment->paid_amount,
+                            'remaining_amount' => (float) $updatedInstallment->remaining_amount,
+                            'repayment_amount' => $repaymentAmount,
+                            'payroll_payslip_id' => $payslip->id,
+                        ],
+                        $request,
+                    );
+                }
+            }
+
+            $lockedBatch->payslips()->update(['status' => 'done']);
+            $lockedBatch->update(['state' => 'closed']);
+
+            $auditLogger->log(
+                'payroll.batch.closed',
+                $lockedBatch,
+                ['state' => $oldState],
+                ['state' => 'closed', 'payslip_count' => $payslips->count()],
+                $request,
+            );
+
+            return false;
+        });
+
+        if ($invalid) {
+            return back()->withErrors(['batch' => 'Only approved batch can be closed.']);
+        }
 
         return back()->with('status', 'Batch closed.');
     }
@@ -316,10 +602,31 @@ class PayrollController extends Controller
         ]) + ['salary_rules_count' => 0];
     }
 
-    private function syncStructureRules(Request $request, PayrollSalaryStructure $structure): void
+    private function validateStructureRules(Request $request): array
     {
-        $enabled = collect($request->input('rules', []))->map(fn ($value) => (int) $value)->all();
-        $payload = collect($request->input('structure_rules', []));
+        return $request->validate([
+            'rules' => ['nullable', 'array'],
+            'rules.*' => ['integer', 'exists:payroll_salary_rules,id'],
+            'structure_rules' => ['nullable', 'array'],
+            'structure_rules.*.calculation_type' => ['nullable', 'in:fixed,percentage,manual'],
+            'structure_rules.*.fixed_amount' => ['nullable', 'numeric', 'min:0'],
+            'structure_rules.*.percentage' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'structure_rules.*.base_rule_code' => ['nullable', 'string', 'max:40'],
+            'structure_rules.*.sequence' => ['nullable', 'integer', 'min:0'],
+        ]);
+    }
+
+    private function syncStructureRules(Request $request, PayrollSalaryStructure $structure, ?array $validated = null): void
+    {
+        $data = $validated ?? $this->validateStructureRules($request);
+
+        $enabled = collect($data['rules'] ?? [])
+            ->map(fn ($value): int => (int) $value)
+            ->filter(fn (int $value): bool => $value > 0)
+            ->unique()
+            ->values()
+            ->all();
+        $payload = collect($data['structure_rules'] ?? []);
 
         PayrollSalaryStructureRule::where('payroll_salary_structure_id', $structure->id)
             ->whereNotIn('payroll_salary_rule_id', $enabled ?: [0])
@@ -331,15 +638,35 @@ class PayrollController extends Controller
                 continue;
             }
 
-            $row = $payload->get((string) $ruleId, []);
+            $row = $payload->get((string) $ruleId) ?? $payload->get($ruleId, []);
+            if (! is_array($row)) {
+                $row = [];
+            }
+
+            $calculationType = ! empty($row['calculation_type'])
+                ? (string) $row['calculation_type']
+                : ($rule->calculation_type ?? 'fixed');
+            $fixedAmount = isset($row['fixed_amount']) && $row['fixed_amount'] !== ''
+                ? (float) $row['fixed_amount']
+                : (float) ($rule->fixed_amount ?? 0);
+            $percentage = isset($row['percentage']) && $row['percentage'] !== ''
+                ? (float) $row['percentage']
+                : (float) ($rule->percentage ?? 0);
+            $baseRuleCode = ! empty($row['base_rule_code'])
+                ? strtoupper((string) $row['base_rule_code'])
+                : $rule->base_rule_code;
+            $sequence = isset($row['sequence']) && $row['sequence'] !== ''
+                ? (int) $row['sequence']
+                : (int) ($rule->sequence ?? 10);
+
             PayrollSalaryStructureRule::updateOrCreate(
                 ['payroll_salary_structure_id' => $structure->id, 'payroll_salary_rule_id' => $ruleId],
                 [
-                    'calculation_type' => $row['calculation_type'] ?? $rule->calculation_type ?? 'fixed',
-                    'fixed_amount' => $row['fixed_amount'] ?? $rule->fixed_amount ?? 0,
-                    'percentage' => $row['percentage'] ?? $rule->percentage ?? 0,
-                    'base_rule_code' => ! empty($row['base_rule_code']) ? strtoupper($row['base_rule_code']) : $rule->base_rule_code,
-                    'sequence' => $row['sequence'] ?? $rule->sequence ?? 10,
+                    'calculation_type' => $calculationType,
+                    'fixed_amount' => $fixedAmount,
+                    'percentage' => $percentage,
+                    'base_rule_code' => $baseRuleCode,
+                    'sequence' => $sequence,
                     'active' => true,
                 ]
             );

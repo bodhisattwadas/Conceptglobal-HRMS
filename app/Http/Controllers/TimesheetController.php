@@ -9,8 +9,10 @@ use App\Models\Timesheet;
 use App\Models\TimesheetSetting;
 use App\Models\TimesheetStatusLog;
 use App\Services\TimesheetProgressService;
+use App\Support\CsvSanitizer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -72,7 +74,7 @@ class TimesheetController extends Controller
             return back()->with('status', 'Approved timesheets are locked.');
         }
 
-        $data = $this->validateTimesheet($request);
+        $data = $this->validateTimesheet($request, $timesheet);
         $employee = Employee::with('workInformation')->findOrFail($data['employee_id']);
         $project = Project::findOrFail($data['project_id']);
 
@@ -103,26 +105,46 @@ class TimesheetController extends Controller
 
     public function submit(Timesheet $timesheet): RedirectResponse
     {
-        return $this->transition($timesheet, 'submitted', ['submitted_at' => now(), 'submitted_by' => auth()->id()]);
+        if (! $this->applyTransition($timesheet, ['draft', 'rejected'], 'submitted', ['submitted_at' => now(), 'submitted_by' => auth()->id()])) {
+            return back()->withErrors(['status' => 'Only draft or rejected timesheets can be submitted.']);
+        }
+
+        return back()->with('status', 'Timesheet marked Submitted.');
     }
 
     public function approve(Timesheet $timesheet, TimesheetProgressService $progress): RedirectResponse
     {
-        $response = $this->transition($timesheet, 'approved', ['approved_at' => now(), 'approved_by' => auth()->id()]);
-        $progress->recalculateTask($timesheet->task);
-        return $response;
+        if (! $this->applyTransition($timesheet, ['submitted'], 'approved', ['approved_at' => now(), 'approved_by' => auth()->id()])) {
+            return back()->withErrors(['status' => 'Only submitted timesheets can be approved.']);
+        }
+
+        $progress->recalculateTask($timesheet->refresh()->task);
+
+        return back()->with('status', 'Timesheet marked Approved.');
     }
 
     public function reject(Request $request, Timesheet $timesheet, TimesheetProgressService $progress): RedirectResponse
     {
-        $reason = $request->input('rejection_reason', 'Rejected by manager');
-        $response = $this->transition($timesheet, 'rejected', [
+        $validated = $request->validate([
+            'rejection_reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $reason = trim((string) ($validated['rejection_reason'] ?? ''));
+        if ($reason === '') {
+            $reason = 'Rejected by manager';
+        }
+
+        if (! $this->applyTransition($timesheet, ['submitted'], 'rejected', [
             'rejected_at' => now(),
             'rejected_by' => auth()->id(),
             'rejection_reason' => $reason,
-        ], $reason);
-        $progress->recalculateTask($timesheet->task);
-        return $response;
+        ], $reason)) {
+            return back()->withErrors(['status' => 'Only submitted timesheets can be rejected.']);
+        }
+
+        $progress->recalculateTask($timesheet->refresh()->task);
+
+        return back()->with('status', 'Timesheet marked Rejected.');
     }
 
     public function employeeSummary(Request $request): View
@@ -136,7 +158,7 @@ class TimesheetController extends Controller
             ->selectRaw('COUNT(*) as entries')
             ->selectRaw('SUM(hours_spent) as total_hours')
             ->selectRaw("SUM(CASE WHEN status = 'approved' THEN hours_spent ELSE 0 END) as approved_hours")
-            ->selectRaw("SUM(CASE WHEN is_billable = 1 THEN hours_spent ELSE 0 END) as billable_hours")
+            ->selectRaw('SUM(CASE WHEN is_billable = 1 THEN hours_spent ELSE 0 END) as billable_hours')
             ->groupBy('employee_id')
             ->get();
 
@@ -264,7 +286,7 @@ class TimesheetController extends Controller
             $out = fopen('php://output', 'w');
             fputcsv($out, ['Date', 'Employee', 'Department', 'Project', 'Description', 'Hours Spent', 'Status', 'Billable']);
             foreach ($rows as $row) {
-                fputcsv($out, [
+                fputcsv($out, CsvSanitizer::row([
                     $row->date?->format('d/m/Y'),
                     $row->employee?->full_name,
                     $row->department?->name,
@@ -273,7 +295,7 @@ class TimesheetController extends Controller
                     number_format((float) $row->hours_spent, 2),
                     ucfirst($row->status),
                     $row->is_billable ? 'Yes' : 'No',
-                ]);
+                ]));
             }
             fclose($out);
         }, 'timesheets.csv', ['Content-Type' => 'text/csv']);
@@ -288,7 +310,7 @@ class TimesheetController extends Controller
         ];
     }
 
-    private function validateTimesheet(Request $request): array
+    private function validateTimesheet(Request $request, ?Timesheet $timesheet = null): array
     {
         $settings = TimesheetSetting::firstOrCreate([]);
         $maxDate = $settings->allow_future_entries
@@ -317,6 +339,18 @@ class TimesheetController extends Controller
             ]);
         }
 
+        $existingDailyHours = (float) Timesheet::query()
+            ->where('employee_id', $data['employee_id'])
+            ->whereDate('date', $data['date'])
+            ->when($timesheet !== null, fn ($query) => $query->whereKeyNot($timesheet->id))
+            ->sum('hours_spent');
+
+        if (($existingDailyHours + (float) $data['hours_spent']) > (float) $settings->maximum_hours_per_day) {
+            throw ValidationException::withMessages([
+                'hours_spent' => 'Total timesheet hours for this date cannot exceed '.(float) $settings->maximum_hours_per_day.' hours.',
+            ]);
+        }
+
         return $data + [
             'is_billable' => $request->boolean('is_billable'),
             'timer_elapsed_seconds' => (int) $request->input('timer_elapsed_seconds', 0),
@@ -324,12 +358,21 @@ class TimesheetController extends Controller
         ];
     }
 
-    private function transition(Timesheet $timesheet, string $status, array $fields = [], ?string $reason = null): RedirectResponse
+    private function applyTransition(Timesheet $timesheet, array $allowedFrom, string $status, array $fields = [], ?string $reason = null): bool
     {
-        $oldStatus = $timesheet->status;
-        $timesheet->update($fields + ['status' => $status]);
-        $this->logStatus($timesheet, $oldStatus, $status, $reason);
-        return back()->with('status', 'Timesheet marked '.ucfirst($status).'.');
+        return DB::transaction(function () use ($timesheet, $allowedFrom, $status, $fields, $reason): bool {
+            $locked = Timesheet::query()->lockForUpdate()->findOrFail($timesheet->id);
+
+            if (! in_array($locked->status, $allowedFrom, true)) {
+                return false;
+            }
+
+            $oldStatus = $locked->status;
+            $locked->update($fields + ['status' => $status]);
+            $this->logStatus($locked, $oldStatus, $status, $reason);
+
+            return true;
+        });
     }
 
     private function logStatus(Timesheet $timesheet, ?string $oldStatus, string $newStatus, ?string $reason = null): void

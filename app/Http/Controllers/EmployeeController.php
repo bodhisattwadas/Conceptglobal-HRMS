@@ -10,12 +10,16 @@ use App\Models\EmployeeBankDetail;
 use App\Models\EmployeeWorkInformation;
 use App\Models\JobPosition;
 use App\Models\LeaveSetting;
-use App\Models\PayrollSalaryStructure;
 use App\Models\MasterSetting;
+use App\Models\PayrollSalaryStructure;
+use App\Models\Timesheet;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -29,6 +33,7 @@ class EmployeeController extends Controller
             'workInformation.company',
             'workInformation.department',
             'workInformation.jobPosition',
+            'workInformation.reportingManager',
         ])
             ->when($request->string('search')->toString(), function ($query, string $search): void {
                 $query->where(function ($query) use ($search): void {
@@ -82,22 +87,40 @@ class EmployeeController extends Controller
         return view('employees.create', $this->formData());
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, AuditLogger $auditLogger): RedirectResponse
     {
         $data = $this->validatedEmployee($request);
-        $employee = Employee::create($data['employee']);
-        $employeePayload = $data['employee'];
-        $this->attachUploads($request, $employeePayload, $employee);
-        $employee->update($employeePayload);
-        $this->syncEmployeeUser($employee, $data['access_level'], $data['module_permissions'], $data['login_password']);
-        EmployeeWorkInformation::create([
-            ...$data['work'],
-            'employee_id' => $employee->id,
-        ]);
-        EmployeeBankDetail::create([
-            ...$data['bank'],
-            'employee_id' => $employee->id,
-        ]);
+
+        $employee = DB::transaction(function () use ($request, $data, $auditLogger): Employee {
+            $employee = Employee::create($data['employee']);
+            $employeePayload = $data['employee'];
+            $this->attachUploads($request, $employeePayload, $employee);
+            $employee->update($employeePayload);
+            $this->syncEmployeeUser($employee, $data['access_level'], $data['module_permissions'], $data['login_password'], $request, $auditLogger);
+            EmployeeWorkInformation::create([
+                ...$data['work'],
+                'employee_id' => $employee->id,
+            ]);
+            EmployeeBankDetail::create([
+                ...$data['bank'],
+                'employee_id' => $employee->id,
+            ]);
+
+            $auditLogger->log(
+                'employee.created',
+                $employee,
+                null,
+                [
+                    'email' => $employee->email,
+                    'first_name' => $employee->first_name,
+                    'last_name' => $employee->last_name,
+                    'access_level' => $data['access_level'],
+                ],
+                $request
+            );
+
+            return $employee;
+        });
 
         return redirect()->route('employees.index')->with('status', 'Employee created.');
     }
@@ -142,12 +165,39 @@ class EmployeeController extends Controller
             'attachment' => ['nullable', 'file', 'mimes:pdf,doc,docx,png,jpg,jpeg', 'max:10240'],
         ]);
 
+        $documentType = trim((string) ($data['document_type'] ?? ''));
+        $path = null;
+        $downloadName = null;
+        $fileName = null;
+
         if ($request->hasFile('attachment')) {
+            $file = $request->file('attachment');
             $folder = $this->employeeFolder($employee).'/documents';
-            $this->storeNamedPublicFile($request->file('attachment'), $folder, $employee, $data['document_type'] ?? 'document');
+            $path = $this->storeNamedPrivateFile($file, $folder, $employee, $documentType !== '' ? $documentType : 'document');
+            $downloadName = basename($path);
+            $fileName = $file->getClientOriginalName();
         }
 
-        return redirect()->route('employees.show', $employee)->with('status', 'Document draft saved.');
+        $existingDocs = $employee->related_document_paths ?? [];
+        $existingDocs[] = [
+            'document_number' => $data['document_number'] ?? null,
+            'type' => $documentType !== '' ? $documentType : 'Document',
+            'name' => $fileName ?: ($data['document_number'] ?? ($documentType !== '' ? $documentType : 'Document')),
+            'path' => $path,
+            'download_name' => $downloadName,
+            'issue_date' => $data['issue_date'] ?? null,
+            'expiry_date' => $data['expiry_date'] ?? null,
+            'notification_type' => $data['notification_type'] ?? null,
+            'days' => $data['days'] ?? null,
+            'description' => $data['description'] ?? null,
+            'uploaded_at' => now()->toDateTimeString(),
+        ];
+
+        $employee->update([
+            'related_document_paths' => array_values($existingDocs),
+        ]);
+
+        return redirect()->route('employees.show', $employee)->with('status', 'Document saved.');
     }
 
     public function downloadDocument(Employee $employee, int $documentIndex)
@@ -156,30 +206,40 @@ class EmployeeController extends Controller
         $document = $documents->get($documentIndex);
 
         abort_unless(is_array($document) && ! empty($document['path']), 404);
+        abort_unless(Storage::disk('local')->exists($document['path']), 404);
 
         $downloadName = $document['download_name'] ?? basename((string) $document['path']);
 
-        return Storage::disk('public')->download($document['path'], $downloadName);
+        return Storage::disk('local')->download($document['path'], $downloadName);
     }
 
     public function downloadCv(Employee $employee)
     {
-        abort_unless($employee->cv_file_path, 404);
+        abort_unless($employee->cv_file_path && Storage::disk('local')->exists($employee->cv_file_path), 404);
 
-        return Storage::disk('public')->download($employee->cv_file_path, basename($employee->cv_file_path));
+        return Storage::disk('local')->download($employee->cv_file_path, basename($employee->cv_file_path));
     }
 
     public function timesheets(Employee $employee): View
     {
         $employee->load('workInformation.jobPosition');
 
+        $baseQuery = Timesheet::desktopSynced()
+            ->where('employee_id', $employee->id);
+
+        $timesheets = (clone $baseQuery)
+            ->with('project', 'task')
+            ->latest('date')
+            ->latest('id')
+            ->paginate(25)
+            ->withQueryString();
+
+        $totalHours = (float) (clone $baseQuery)->sum('hours_spent');
+
         return view('employees.timesheets', [
             'employee' => $employee,
-            'timesheets' => [
-                ['date' => '02/10/2022', 'project' => 'Research & Development', 'task' => 'Unit Testing', 'description' => 'Requirements analysis', 'hours' => '03:00'],
-                ['date' => '02/05/2022', 'project' => 'Office Design', 'task' => 'Room 2: Decoration', 'description' => 'Requirements analysis', 'hours' => '02:00'],
-            ],
-            'totalHours' => '05:00',
+            'timesheets' => $timesheets,
+            'totalHours' => $totalHours,
         ]);
     }
 
@@ -266,50 +326,92 @@ class EmployeeController extends Controller
         ]);
     }
 
-    public function update(Request $request, Employee $employee): RedirectResponse
+    public function update(Request $request, Employee $employee, AuditLogger $auditLogger): RedirectResponse
     {
         $data = $this->validatedEmployee($request, $employee);
-        $employeePayload = $data['employee'];
-        $this->attachUploads($request, $employeePayload, $employee);
+        $oldValues = [
+            'email' => $employee->email,
+            'first_name' => $employee->first_name,
+            'last_name' => $employee->last_name,
+            'is_active' => $employee->is_active,
+        ];
 
-        $employee->update($employeePayload);
-        $this->syncEmployeeUser($employee, $data['access_level'], $data['module_permissions'], $data['login_password']);
-        $employee->workInformation()->updateOrCreate(
-            ['employee_id' => $employee->id],
-            $data['work']
-        );
-        $employee->bankDetail()->updateOrCreate(
-            ['employee_id' => $employee->id],
-            $data['bank']
-        );
+        DB::transaction(function () use ($request, $employee, $data, $oldValues, $auditLogger): void {
+            $employeePayload = $data['employee'];
+            $this->attachUploads($request, $employeePayload, $employee);
+
+            $employee->update($employeePayload);
+            $this->syncEmployeeUser($employee, $data['access_level'], $data['module_permissions'], $data['login_password'], $request, $auditLogger);
+            $employee->workInformation()->updateOrCreate(
+                ['employee_id' => $employee->id],
+                $data['work']
+            );
+            $employee->bankDetail()->updateOrCreate(
+                ['employee_id' => $employee->id],
+                $data['bank']
+            );
+
+            $auditLogger->log(
+                'employee.updated',
+                $employee,
+                $oldValues,
+                [
+                    'email' => $employee->email,
+                    'first_name' => $employee->first_name,
+                    'last_name' => $employee->last_name,
+                    'is_active' => $employee->is_active,
+                ],
+                $request
+            );
+        });
 
         return redirect()->route('employees.index')->with('status', 'Employee updated.');
     }
 
-    public function destroy(Employee $employee): RedirectResponse
+    public function destroy(Request $request, Employee $employee, AuditLogger $auditLogger): RedirectResponse
     {
-        $employee->load('user');
-        $user = $employee->user;
+        DB::transaction(function () use ($request, $employee, $auditLogger): void {
+            $employee->load('user');
+            $user = $employee->user;
+            $snapshot = [
+                'id' => $employee->id,
+                'email' => $employee->email,
+                'full_name' => $employee->full_name,
+            ];
 
-        $this->deleteEmployeeFiles($employee);
-        $employee->delete();
+            $this->deleteEmployeeFiles($employee);
+            $employee->delete();
 
-        if ($user) {
-            $user->delete();
-        }
+            if ($user) {
+                $this->revokeUserAccess($user);
+                $user->delete();
+            }
+
+            $auditLogger->log('employee.deleted', Employee::class, $snapshot, null, $request);
+        });
 
         return redirect()->route('employees.index')->with('status', 'Employee deleted.');
     }
-    public function archive(Employee $employee): RedirectResponse
+
+    public function archive(Request $request, Employee $employee, AuditLogger $auditLogger): RedirectResponse
     {
+        $employee->load('user');
+        $oldValues = ['is_active' => $employee->is_active];
+
         $employee->update(['is_active' => false]);
+        $this->revokeUserAccess($employee->user);
+
+        $auditLogger->log('employee.archived', $employee, $oldValues, ['is_active' => false], $request);
 
         return back()->with('status', 'Employee archived.');
     }
 
-    public function restore(Employee $employee): RedirectResponse
+    public function restore(Request $request, Employee $employee, AuditLogger $auditLogger): RedirectResponse
     {
+        $oldValues = ['is_active' => $employee->is_active];
         $employee->update(['is_active' => true]);
+
+        $auditLogger->log('employee.restored', $employee, $oldValues, ['is_active' => true], $request);
 
         return back()->with('status', 'Employee restored.');
     }
@@ -427,6 +529,7 @@ class EmployeeController extends Controller
             'salary_structure_reference' => $data['salary_structure_reference'] ?? null,
             'annual_leave_days' => $data['annual_leave_days'] ?? null,
         ], fn ($value) => $value !== null));
+
         return [
             'employee' => [
                 'badge_id' => $data['badge_id'] ?? null,
@@ -479,9 +582,18 @@ class EmployeeController extends Controller
         ];
     }
 
-    private function syncEmployeeUser(Employee $employee, string $accessLevel, array $modulePermissions, ?string $loginPassword = null): void
-    {
+    private function syncEmployeeUser(
+        Employee $employee,
+        string $accessLevel,
+        array $modulePermissions,
+        ?string $loginPassword = null,
+        ?Request $request = null,
+        ?AuditLogger $auditLogger = null,
+    ): void {
         $user = $employee->user ?: User::firstOrNew(['email' => $employee->email]);
+        $existed = $user->exists;
+        $oldAccessLevel = $existed ? $user->access_level : null;
+        $oldPermissions = $existed ? ($user->module_permissions ?? []) : null;
 
         $user->fill([
             'name' => $employee->full_name ?: $employee->email,
@@ -493,13 +605,33 @@ class EmployeeController extends Controller
         if ($loginPassword) {
             $user->password = Hash::make($loginPassword);
         } elseif (! $user->exists) {
-            $user->password = Hash::make('password');
+            $user->password = Hash::make(Str::password(24));
         }
 
         $user->save();
 
         if ($employee->user_id !== $user->id) {
             $employee->forceFill(['user_id' => $user->id])->save();
+        }
+
+        $permissionsChanged = ! $existed
+            || $oldAccessLevel !== $accessLevel
+            || $oldPermissions !== $modulePermissions;
+
+        if ($permissionsChanged && $auditLogger) {
+            $auditLogger->log(
+                'employee.permissions_updated',
+                $employee,
+                $existed ? [
+                    'access_level' => $oldAccessLevel,
+                    'module_permissions' => $oldPermissions,
+                ] : null,
+                [
+                    'access_level' => $accessLevel,
+                    'module_permissions' => $modulePermissions,
+                ],
+                $request
+            );
         }
     }
 
@@ -525,10 +657,11 @@ class EmployeeController extends Controller
 
         if ($request->hasFile('cv_file')) {
             if ($existing->cv_file_path) {
+                Storage::disk('local')->delete($existing->cv_file_path);
                 Storage::disk('public')->delete($existing->cv_file_path);
             }
 
-            $employeePayload['cv_file_path'] = $this->storeNamedPublicFile(
+            $employeePayload['cv_file_path'] = $this->storeNamedPrivateFile(
                 $request->file('cv_file'),
                 $baseFolder.'/cv',
                 $existing,
@@ -544,7 +677,7 @@ class EmployeeController extends Controller
             foreach ($request->file('related_documents', []) as $index => $file) {
                 if ($file) {
                     $type = trim((string) ($documentTypes[$index] ?? ''));
-                    $path = $this->storeNamedPublicFile($file, $baseFolder.'/related-documents', $existing, $type ?: 'document');
+                    $path = $this->storeNamedPrivateFile($file, $baseFolder.'/related-documents', $existing, $type ?: 'document');
                     $downloadName = basename($path);
 
                     $newDocs[] = [
@@ -565,23 +698,27 @@ class EmployeeController extends Controller
         $this->deleteStoredPublicFile($employee->profile_photo_url);
 
         if ($employee->cv_file_path) {
+            Storage::disk('local')->delete($employee->cv_file_path);
             Storage::disk('public')->delete($employee->cv_file_path);
         }
 
         foreach ($employee->related_document_paths ?? [] as $document) {
             $path = is_array($document) ? ($document['path'] ?? null) : $document;
             if ($path) {
+                Storage::disk('local')->delete($path);
                 Storage::disk('public')->delete($path);
             }
         }
 
-        Storage::disk('public')->deleteDirectory($this->employeeFolder($employee));
+        $folder = $this->employeeFolder($employee);
+        Storage::disk('local')->deleteDirectory($folder);
+        Storage::disk('public')->deleteDirectory($folder);
     }
+
     private function employeeFolder(Employee $employee): string
     {
         $name = trim($employee->full_name) !== '' ? $employee->full_name : 'Employee';
-        $cleanName = preg_replace('/[^A-Za-z0-9]+/', '-', $name) ?: 'Employee';
-        $cleanName = trim($cleanName, '-');
+        $cleanName = Str::slug($name) ?: 'employee';
 
         return 'employees/'.$cleanName.'-'.$employee->id;
     }
@@ -618,40 +755,93 @@ class EmployeeController extends Controller
         return $settings->employee_document_types ?: MasterSetting::DEFAULT_EMPLOYEE_DOCUMENT_TYPES;
     }
 
-    private function storeNamedPublicFile($file, string $folder, Employee $employee, string $fallbackName): string
+    private function storeNamedPrivateFile($file, string $folder, Employee $employee, string $fallbackName): string
     {
-        $extension = $file->extension() ?: $file->getClientOriginalExtension();
-        $employeeName = str_replace(' ', '_', trim($employee->full_name)) ?: 'Employee';
-        $documentType = str_replace(' ', '_', trim($fallbackName)) ?: 'document';
+        $extension = $file->extension() ?: $file->getClientOriginalExtension() ?: 'bin';
+        $employeeName = Str::slug(trim((string) $employee->full_name)) ?: 'employee';
+        $documentType = Str::slug(trim($fallbackName)) ?: 'document';
         $timestamp = now()->format('YmdHis');
-        $filename = $employeeName.'-'.$documentType.'-'.$timestamp.'.'.$extension;
+        $uuid = (string) Str::uuid();
+        $filename = "{$employeeName}-{$documentType}-{$timestamp}-{$uuid}.{$extension}";
 
-        return $file->storeAs($folder, $filename, 'public');
+        return $file->storeAs($folder, $filename, 'local');
+    }
+
+    private function revokeUserAccess(?User $user): void
+    {
+        if (! $user) {
+            return;
+        }
+
+        $user->forceFill([
+            'desktop_api_token_hash' => null,
+            'desktop_api_token_last_used_at' => null,
+        ])->save();
+
+        $sessionTable = config('session.table', 'sessions');
+        if (Schema::hasTable($sessionTable)) {
+            DB::table($sessionTable)
+                ->where('user_id', $user->id)
+                ->delete();
+        }
     }
 
     public function view(Request $request, string $view): View
     {
         $employees = Employee::paginate(15);
-        return view("hr.employees.index", [
+
+        return view('hr.employees.index', [
             'employees' => $employees,
             'viewMode' => $view,
         ]);
     }
 
-    public function bulkAction(Request $request): RedirectResponse
+    public function bulkAction(Request $request, AuditLogger $auditLogger): RedirectResponse
     {
-        $action = $request->input('action');
-        $employeeIds = $request->input('employee_ids', []);
+        $validated = $request->validate([
+            'action' => ['required', Rule::in(['archive', 'unarchive', 'delete'])],
+            'employee_ids' => ['required', 'array', 'min:1'],
+            'employee_ids.*' => ['integer', 'exists:employees,id'],
+        ]);
 
-        if ($action === 'archive') {
-            Employee::whereIn('id', $employeeIds)->update(['is_active' => false]);
-        } elseif ($action === 'unarchive') {
-            Employee::whereIn('id', $employeeIds)->update(['is_active' => true]);
-        } elseif ($action === 'delete') {
-            Employee::whereIn('id', $employeeIds)->delete();
-        }
+        $action = $validated['action'];
+        $employeeIds = $validated['employee_ids'];
+
+        DB::transaction(function () use ($request, $action, $employeeIds, $auditLogger): void {
+            $employees = Employee::with('user')->whereIn('id', $employeeIds)->get();
+
+            if ($action === 'archive') {
+                foreach ($employees as $employee) {
+                    $employee->update(['is_active' => false]);
+                    $this->revokeUserAccess($employee->user);
+                }
+            } elseif ($action === 'unarchive') {
+                Employee::whereIn('id', $employeeIds)->update(['is_active' => true]);
+            } elseif ($action === 'delete') {
+                foreach ($employees as $employee) {
+                    $user = $employee->user;
+                    $this->deleteEmployeeFiles($employee);
+                    $employee->delete();
+
+                    if ($user) {
+                        $this->revokeUserAccess($user);
+                        $user->delete();
+                    }
+                }
+            }
+
+            $auditLogger->log(
+                'employee.bulk_action',
+                Employee::class,
+                null,
+                [
+                    'action' => $action,
+                    'employee_ids' => $employeeIds,
+                ],
+                $request
+            );
+        });
 
         return redirect()->route('employees.index')->with('status', 'Bulk action completed.');
     }
 }
-

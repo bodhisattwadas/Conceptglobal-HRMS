@@ -15,6 +15,7 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class AttendanceController extends Controller
@@ -26,9 +27,23 @@ class AttendanceController extends Controller
 
     public function checkInOut(Request $request): View
     {
-        $employee = $this->resolveEmployee($request);
+        $employee = $this->resolveOptionalEmployee($request);
+
+        if (! $employee) {
+            return view('attendance.check', [
+                'employee' => null,
+                'record' => null,
+                'worked' => '00:00',
+                'isCheckedIn' => false,
+                'isWfhToday' => false,
+                'timezone' => $this->businessTimezone(),
+                'lateCountThisMonth' => 0,
+                'lateDeductionsThisMonth' => 0.0,
+            ]);
+        }
+
         $timezone = $this->lateArrival->resolveTimezone($employee);
-        $nowLocal = now()->timezone($timezone);
+        $nowLocal = $this->businessNow()->timezone($timezone);
         $today = $nowLocal->toDateString();
         $currentMonth = $nowLocal->format('Y-m');
         $monthStart = $nowLocal->copy()->startOfMonth()->toDateString();
@@ -77,9 +92,16 @@ class AttendanceController extends Controller
 
     public function toggle(Request $request): RedirectResponse
     {
-        $employee = $this->resolveEmployee($request);
+        $employee = $this->resolveOptionalEmployee($request);
+
+        if (! $employee) {
+            return back()->withErrors([
+                'attendance' => 'No employee profile is linked to your user account.',
+            ]);
+        }
+
         $timezone = $this->lateArrival->resolveTimezone($employee);
-        $now = now();
+        $now = $this->businessNow();
         $today = $now->copy()->timezone($timezone)->toDateString();
 
         $record = AttendanceRecord::query()
@@ -131,7 +153,7 @@ class AttendanceController extends Controller
 
         $monthInput = $request->string('month')->trim()->toString();
         $month = preg_match('/^\d{4}-\d{2}$/', $monthInput) ? $monthInput : '';
-        $summaryMonth = $month !== '' ? $month : now()->format('Y-m');
+        $summaryMonth = $month !== '' ? $month : $this->businessNow()->format('Y-m');
         $lateOnly = $request->boolean('late_only');
         $search = $request->string('search')->trim()->toString();
         $employeeIdFilter = $isSuperAdmin ? $request->integer('employee_id') : 0;
@@ -288,17 +310,27 @@ class AttendanceController extends Controller
 
     public function approveRegularization(Request $request, AttendanceRegularizationRequest $regularization): RedirectResponse
     {
-        $regularization->loadMissing('employee.workInformation');
-        $this->authorizeRegularizationAction($request, $regularization);
+        DB::transaction(function () use ($request, $regularization): void {
+            $locked = AttendanceRegularizationRequest::query()
+                ->with('employee.workInformation')
+                ->lockForUpdate()
+                ->findOrFail($regularization->id);
 
-        DB::transaction(function () use ($regularization): void {
-            $regularization->update(['status' => 'approved']);
+            $this->authorizeRegularizationAction($request, $locked);
 
-            $employee = $regularization->employee;
+            if ($locked->status !== 'requested') {
+                throw ValidationException::withMessages([
+                    'status' => "Only requested regularization requests can be approved (current status: {$locked->status}).",
+                ]);
+            }
+
+            $locked->update(['status' => 'approved']);
+
+            $employee = $locked->employee;
             $timezone = $this->lateArrival->resolveTimezone($employee);
-            $fromLocal = $regularization->from_at->copy()->timezone($timezone);
-            $toLocal = $regularization->to_at->copy()->timezone($timezone);
-            $isWfhCategory = stripos((string) $regularization->category, 'work from home') !== false;
+            $fromLocal = $locked->from_at->copy()->timezone($timezone);
+            $toLocal = $locked->to_at->copy()->timezone($timezone);
+            $isWfhCategory = stripos((string) $locked->category, 'work from home') !== false;
             $arrivalStatus = $isWfhCategory ? 'wfh' : 'on_time';
 
             $records = AttendanceRecord::query()
@@ -327,16 +359,26 @@ class AttendanceController extends Controller
 
     public function rejectRegularization(Request $request, AttendanceRegularizationRequest $regularization): RedirectResponse
     {
-        $regularization->loadMissing('employee.workInformation');
-        $this->authorizeRegularizationAction($request, $regularization);
+        DB::transaction(function () use ($request, $regularization): void {
+            $locked = AttendanceRegularizationRequest::query()
+                ->with('employee.workInformation')
+                ->lockForUpdate()
+                ->findOrFail($regularization->id);
 
-        DB::transaction(function () use ($regularization): void {
-            $regularization->update(['status' => 'rejected']);
+            $this->authorizeRegularizationAction($request, $locked);
 
-            $employee = $regularization->employee;
+            if ($locked->status !== 'requested') {
+                throw ValidationException::withMessages([
+                    'status' => "Only requested regularization requests can be rejected (current status: {$locked->status}).",
+                ]);
+            }
+
+            $locked->update(['status' => 'rejected']);
+
+            $employee = $locked->employee;
             $timezone = $this->lateArrival->resolveTimezone($employee);
-            $fromLocal = $regularization->from_at->copy()->timezone($timezone);
-            $toLocal = $regularization->to_at->copy()->timezone($timezone);
+            $fromLocal = $locked->from_at->copy()->timezone($timezone);
+            $toLocal = $locked->to_at->copy()->timezone($timezone);
 
             foreach ($this->billingMonthsInRange($fromLocal, $toLocal) as $billingMonth) {
                 $this->absenceDeduction->syncLateArrivalPenaltiesForMonth($employee, $billingMonth);
@@ -352,12 +394,13 @@ class AttendanceController extends Controller
             abort(403);
         }
 
+        $now = $this->businessNow();
         $monthInput = $request->string('month')->trim()->toString();
-        $month = preg_match('/^\d{4}-\d{2}$/', $monthInput) ? $monthInput : now()->format('Y-m');
-        $monthStart = Carbon::createFromFormat('Y-m', $month)->startOfMonth()->toDateString();
-        $monthEnd = Carbon::createFromFormat('Y-m', $month)->endOfMonth()->toDateString();
+        $month = preg_match('/^\d{4}-\d{2}$/', $monthInput) ? $monthInput : $now->format('Y-m');
+        $monthStart = Carbon::createFromFormat('Y-m', $month, $this->businessTimezone())->startOfMonth()->toDateString();
+        $monthEnd = Carbon::createFromFormat('Y-m', $month, $this->businessTimezone())->endOfMonth()->toDateString();
 
-        $today = now()->toDateString();
+        $today = $now->toDateString();
 
         $presentToday = AttendanceRecord::query()->whereDate('attendance_date', $today)->distinct('employee_id')->count('employee_id');
         $openToday = AttendanceRecord::query()->whereDate('attendance_date', $today)->whereNull('check_out_at')->count();
@@ -422,7 +465,7 @@ class AttendanceController extends Controller
         ]);
     }
 
-    private function resolveEmployee(Request $request): Employee
+    private function resolveOptionalEmployee(Request $request): ?Employee
     {
         $user = $request->user();
 
@@ -431,18 +474,22 @@ class AttendanceController extends Controller
         }
 
         if ($user?->isSuperAdmin()) {
-            $fallback = Employee::with('workInformation.jobPosition')
-                ->where('first_name', 'Mitchell')
-                ->where('last_name', 'Admin')
-                ->first()
-                ?? Employee::with('workInformation.jobPosition')->first();
-
-            if ($fallback) {
-                return $fallback;
-            }
+            return null;
         }
 
         abort(403, 'Employee profile is required for attendance.');
+    }
+
+    private function businessTimezone(): string
+    {
+        $timezone = config('app.timezone', 'Asia/Kolkata');
+
+        return is_string($timezone) && trim($timezone) !== '' ? trim($timezone) : 'Asia/Kolkata';
+    }
+
+    private function businessNow(): Carbon
+    {
+        return Carbon::now($this->businessTimezone());
     }
 
     private function authorizeRegularizationAction(Request $request, AttendanceRegularizationRequest $regularization): void

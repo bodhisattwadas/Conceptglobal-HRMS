@@ -329,7 +329,7 @@
                 <div class="form-text">PDF, DOC, or DOCX. Max 10 MB.</div>
                 @if(isset($employee) && $employee?->cv_file_path)
                     <div class="mt-2">
-                        <a href="{{ \Illuminate\Support\Facades\Storage::url($employee->cv_file_path) }}" target="_blank">View current CV</a>
+                        <a href="{{ route('employees.cv.download', $employee) }}" target="_blank">Download current CV</a>
                     </div>
                 @endif
             </div>

@@ -2,18 +2,18 @@
 
 namespace Tests\Feature;
 
-use App\Models\Employee;
 use App\Models\Company;
+use App\Models\Employee;
 use App\Models\EmployeeWorkInformation;
 use App\Models\LeaveRequest;
 use App\Models\LeaveSetting;
 use App\Models\LeaveType;
+use App\Models\PayrollContract;
 use App\Models\PayrollPayslip;
 use App\Models\PayrollPayslipBatch;
-use App\Models\PayrollContract;
+use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
 use App\Models\PayrollSalaryStructureRule;
-use App\Models\PayrollSalaryRule;
 use App\Models\User;
 use App\Services\Payroll\AmountInWordsService;
 use App\Services\Payroll\PayslipSnapshotService;
@@ -39,6 +39,29 @@ class PayrollSalaryModuleTest extends TestCase
                 'uan_number' => '100200300400',
                 'esi_account_number' => '',
                 'aadhaar_number' => '123412341234',
+                'payroll_attendance' => [
+                    'Total Paid Days' => 28,
+                    'Paid Holidays' => 0,
+                    'LWP' => 0,
+                    'Present Days' => 27,
+                    'Weekly-Off' => 0,
+                    'Working Days' => 28,
+                    'Net Paid Days' => 28,
+                    'Paid Leaves' => 1,
+                ],
+                'payroll_earnings' => [
+                    ['name' => 'BASIC SALARY', 'amount' => 13750],
+                    ['name' => 'HRA', 'amount' => 6875],
+                    ['name' => 'SPECIAL ALLOWANCE', 'amount' => 5075],
+                ],
+                'payroll_deductions' => [
+                    ['name' => 'PF', 'amount' => 1800],
+                    ['name' => 'PT', 'amount' => 150],
+                ],
+                'payroll_employer_contributions' => [
+                    ['name' => 'GROSS EARNING', 'amount' => 25700],
+                    ['name' => 'EMPLOYER PF', 'amount' => 1800],
+                ],
             ],
         ]);
 
@@ -81,6 +104,7 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertSame('Twenty Three Thousand Seven Hundred Fifty Only', app(AmountInWordsService::class)->convert(23750));
         $this->assertSame('Two Lakh Sixty Six Thousand Two Hundred Fifty Only', app(AmountInWordsService::class)->convert(266250));
     }
+
     public function test_payslip_template_renders_required_sections(): void
     {
         $employee = Employee::create([
@@ -112,6 +136,7 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertStringContainsString('Salary Paid From Feb/2026 To Feb/2026', $html);
         $this->assertStringContainsString('This is a computer generated payslip, does not require signature.', $html);
     }
+
     public function test_salary_rule_can_be_edited_with_dynamic_calculation_fields(): void
     {
         $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
@@ -161,6 +186,7 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertEquals(45, (float) $rule->percentage);
         $this->assertSame('HRA is 45% of BASIC', $rule->python_code);
     }
+
     public function test_active_contract_salary_structure_drives_payslip_calculation(): void
     {
         $basic = PayrollSalaryRule::create([
@@ -231,6 +257,7 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertSame('HRA', $snapshot['earnings'][1]['name']);
         $this->assertEquals(12000.00, $snapshot['earnings'][1]['amount']);
     }
+
     public function test_payslip_header_uses_employee_company_name_and_address(): void
     {
         $company = Company::create([
@@ -271,6 +298,17 @@ class PayrollSalaryModuleTest extends TestCase
             'first_name' => 'Rolling',
             'last_name' => 'Employee',
             'email' => 'rolling.employee@example.test',
+            'additional_info' => [
+                'payroll_earnings' => [
+                    ['name' => 'BASIC SALARY', 'amount' => 13750],
+                    ['name' => 'HRA', 'amount' => 6875],
+                    ['name' => 'SPECIAL ALLOWANCE', 'amount' => 5075],
+                ],
+                'payroll_deductions' => [
+                    ['name' => 'PF', 'amount' => 1800],
+                    ['name' => 'PT', 'amount' => 150],
+                ],
+            ],
         ]);
 
         PayrollPayslip::create([
@@ -384,4 +422,3 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertEquals(3.00, $leaveRow['closing_balance']);
     }
 }
-

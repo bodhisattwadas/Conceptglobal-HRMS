@@ -38,7 +38,7 @@
                             </a>
                         </div>
                         <div class="employee-copy">
-                            <div class="employee-card-title"><a href="{{ route('employees.show', $employee) }}">{{ $employee->full_name }}</a><i @class(['status-dot', 'online' => $employee->full_name === 'Mitchell Admin'])></i></div>
+                            <div class="employee-card-title"><a href="{{ route('employees.show', $employee) }}">{{ $employee->full_name }}</a><i @class(['status-dot', 'online' => $employee->is_active])></i></div>
                             <div class="job">{{ $employee->workInformation?->jobPosition?->name ?? 'Employee' }}</div>
                             <div class="tags"><span></span>{{ $employee->workInformation?->employment_type ?? 'Employee' }}</div>
                             <div>{{ $employee->workInformation?->email ?? $employee->email }}</div>

@@ -381,7 +381,7 @@ class AdversarialRegressionTest extends TestCase
         $this->assertEquals(0.5, (float) $payrollDed->leave_deduction_days);
         $this->assertEquals(0.5, (float) $payrollDed->salary_debit_days);
         $this->assertEquals(500.00, (float) $payrollDed->amount);
-        $this->assertEquals(0.0, app(LeaveBalanceService::class)->remainingLeaveDays($employee, 2026));
+        $this->assertEquals(0.0, app(LeaveBalanceService::class)->remainingLeaveDays($employee, 2025));
 
         // 3rd late day in Feb -> still only 1 pair (no new deduction)
         $service->recordCheckIn($employee, Carbon::create(2026, 2, 3, 5, 10, 0, 'UTC'));

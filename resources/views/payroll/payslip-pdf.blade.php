@@ -25,12 +25,15 @@
     </style>
 </head>
 <body>
+    @php($currencySymbol = $slip['currency']['symbol'] ?? 'Rs.')
     <div class="center">
         <div class="logo">
-            @if(! empty($slip['company']['logo_file']) && file_exists($slip['company']['logo_file']))
+            @if(! empty($slip['company']['logo_data_uri']))
+                <img src="{{ $slip['company']['logo_data_uri'] }}" alt="{{ $slip['company']['name'] ?? '' }} logo">
+            @elseif(! empty($slip['company']['logo_file']) && file_exists($slip['company']['logo_file']))
                 <img src="{{ $slip['company']['logo_file'] }}" alt="{{ $slip['company']['name'] ?? '' }} logo">
             @else
-                {{ $slip['company']['logo_text'] ?? 'EYO' }}
+                {{ $slip['company']['logo_text'] ?? 'CG' }}
             @endif
         </div>
         <div class="company">{{ $slip['company']['name'] ?? '' }}</div>
@@ -75,14 +78,14 @@
     </table>
 
     <table class="section">
-        <tr class="bold center"><td>Earnings</td><td>Amount Rs.</td><td>Deductions</td><td>Amount Rs.</td></tr>
+        <tr class="bold center"><td>Earnings</td><td>Amount {{ $currencySymbol }}</td><td>Deductions</td><td>Amount {{ $currencySymbol }}</td></tr>
         @php($rows = max(count($slip['earnings'] ?? []), count($slip['deductions'] ?? [])))
         @for($i = 0; $i < $rows; $i++)
             <tr><td>{{ $slip['earnings'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['earnings'][$i]) ? number_format($slip['earnings'][$i]['amount'], 2) : '' }}</td><td>{{ $slip['deductions'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['deductions'][$i]) ? number_format($slip['deductions'][$i]['amount'], 2) : '' }}</td></tr>
         @endfor
         <tr class="bold"><td>Total Earnings</td><td class="amount">{{ number_format($slip['totals']['gross_earnings'] ?? 0, 2) }}</td><td>Total Deductions</td><td class="amount">{{ number_format($slip['totals']['total_deductions'] ?? 0, 2) }}</td></tr>
-        <tr class="bold"><td colspan="4">Net Pay : Rs. {{ number_format($slip['totals']['net_pay'] ?? 0, 2) }}</td></tr>
-        <tr class="bold"><td colspan="4">In Words : Rs. {{ $slip['totals']['net_pay_words'] ?? '' }}</td></tr>
+        <tr class="bold"><td colspan="4">Net Pay : {{ $currencySymbol }} {{ number_format($slip['totals']['net_pay'] ?? 0, 2) }}</td></tr>
+        <tr class="bold"><td colspan="4">In Words : {{ $currencySymbol }} {{ $slip['totals']['net_pay_words'] ?? '' }}</td></tr>
     </table>
 
     <table class="section">
@@ -90,8 +93,8 @@
         @foreach(($slip['employer_contributions'] ?? []) as $row)
             <tr><td>{{ $row['name'] }}</td><td class="amount">{{ (float) $row['amount'] == 0.0 ? 'Nil' : number_format($row['amount'], 2) }}</td></tr>
         @endforeach
-        <tr class="bold"><td>Total CTC : Rs. {{ number_format($slip['totals']['total_ctc'] ?? 0, 2) }}</td><td></td></tr>
-        <tr class="bold"><td colspan="2">In Words : Rs. {{ $slip['totals']['total_ctc_words'] ?? '' }}</td></tr>
+        <tr class="bold"><td>Total CTC : {{ $currencySymbol }} {{ number_format($slip['totals']['total_ctc'] ?? 0, 2) }}</td><td></td></tr>
+        <tr class="bold"><td colspan="2">In Words : {{ $currencySymbol }} {{ $slip['totals']['total_ctc_words'] ?? '' }}</td></tr>
     </table>
 
     <table class="section">
@@ -101,19 +104,17 @@
         @endforeach
     </table>
 
-
     <table class="section">
         <tr class="heading"><td colspan="4">{{ $slip['period']['fy_heading'] ?? '' }}</td></tr>
-        <tr class="bold center"><td>Earnings</td><td>Amount Rs.</td><td>Deductions</td><td>Amount Rs.</td></tr>
+        <tr class="bold center"><td>Earnings</td><td>Amount {{ $currencySymbol }}</td><td>Deductions</td><td>Amount {{ $currencySymbol }}</td></tr>
         @php($rows = max(count($slip['ytd_earnings'] ?? []), count($slip['ytd_deductions'] ?? [])))
         @for($i = 0; $i < $rows; $i++)
             <tr><td>{{ $slip['ytd_earnings'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['ytd_earnings'][$i]) ? number_format($slip['ytd_earnings'][$i]['amount'], 2) : '' }}</td><td>{{ $slip['ytd_deductions'][$i]['name'] ?? '' }}</td><td class="amount">{{ isset($slip['ytd_deductions'][$i]) ? number_format($slip['ytd_deductions'][$i]['amount'], 2) : '' }}</td></tr>
         @endfor
         <tr class="bold"><td>Gross Earnings</td><td class="amount">{{ number_format($slip['ytd_totals']['gross_earnings'] ?? 0, 2) }}</td><td>Gross Deductions</td><td class="amount">{{ number_format($slip['ytd_totals']['gross_deductions'] ?? 0, 2) }}</td></tr>
         <tr class="bold"><td colspan="2">Net Pay</td><td colspan="2" class="amount">{{ number_format($slip['ytd_totals']['net_pay'] ?? 0, 2) }}</td></tr>
-        <tr class="bold"><td colspan="4">In Words : Rs. {{ $slip['ytd_totals']['net_pay_words'] ?? '' }}</td></tr>
+        <tr class="bold"><td colspan="4">In Words : {{ $currencySymbol }} {{ $slip['ytd_totals']['net_pay_words'] ?? '' }}</td></tr>
     </table>
     <div class="notice">{{ $slip['footer'] ?? 'This is a computer generated payslip, does not require signature.' }}</div>
 </body>
 </html>
-

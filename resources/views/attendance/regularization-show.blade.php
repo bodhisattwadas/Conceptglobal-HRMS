@@ -16,23 +16,28 @@
     </div>
     <div class="px-3 py-1 bg-white border-bottom d-flex justify-content-between">
         <div class="d-flex gap-1">
-            <form method="post" action="{{ route('attendance.regularization.approve', $regularization) }}">
-                @csrf
-                @method('patch')
-                <button class="btn btn-oh btn-sm">Approve</button>
-            </form>
-            <form method="post" action="{{ route('attendance.regularization.reject', $regularization) }}">
-                @csrf
-                @method('patch')
-                <button class="btn btn-oh btn-sm">Reject</button>
-            </form>
+            @if ($regularization->status === 'requested')
+                <form method="post" action="{{ route('attendance.regularization.approve', $regularization) }}">
+                    @csrf
+                    @method('patch')
+                    <button class="btn btn-oh btn-sm">Approve</button>
+                </form>
+                <form method="post" action="{{ route('attendance.regularization.reject', $regularization) }}">
+                    @csrf
+                    @method('patch')
+                    <button class="btn btn-oh btn-sm">Reject</button>
+                </form>
+            @endif
         </div>
         <div class="oh-statusbar">
-            @foreach (['draft' => 'Draft', 'requested' => 'Requested', 'approved' => 'Approved'] as $state => $label)
+            @foreach (['draft' => 'Draft', 'requested' => 'Requested', 'approved' => 'Approved', 'rejected' => 'Rejected'] as $state => $label)
                 <span @class(['oh-state', 'active' => $regularization->status === $state])>{{ $label }}</span>
             @endforeach
         </div>
     </div>
+    @if ($errors->any())
+        <div class="alert alert-danger rounded-0 mb-0 py-2 px-3 small">{{ $errors->first() }}</div>
+    @endif
     <div class="oh-pattern">
         <div class="oh-sheet">
             <div class="oh-row">
@@ -54,14 +59,14 @@
                 <span>Log note</span>
                 <span><i class="bi bi-clock"></i> Schedule activity</span>
             </div>
-            <div class="text-center my-3 fw-semibold">Today</div>
+            <div class="text-center my-3 fw-semibold">Activity</div>
             <div class="oh-message">
-                <strong>Mitchell Admin</strong> <span class="text-secondary">- now</span>
-                <div class="ms-4 mt-1">State: Draft - {{ ucfirst($regularization->status) }}</div>
+                <strong>{{ auth()->user()?->name ?? 'System' }}</strong> <span class="text-secondary">- {{ $regularization->updated_at?->diffForHumans() ?? 'now' }}</span>
+                <div class="ms-4 mt-1">Current State: {{ ucfirst($regularization->status) }}</div>
             </div>
             <div class="oh-message">
-                <strong>OdooBot</strong> <span class="text-secondary">- 4 hours ago</span>
-                <div>Approval Request created</div>
+                <strong>{{ $regularization->employee->full_name }}</strong> <span class="text-secondary">- {{ $regularization->created_at?->diffForHumans() ?? 'created' }}</span>
+                <div>Regularization Request created</div>
             </div>
         </div>
     </div>

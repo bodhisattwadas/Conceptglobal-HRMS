@@ -79,7 +79,7 @@
                             <div class="form-text">PDF, DOC, or DOCX. Max 10 MB.</div>
                             @if($employee->cv_file_path)
                                 <div class="mt-2">
-                                    <a href="{{ \Illuminate\Support\Facades\Storage::url($employee->cv_file_path) }}" target="_blank">View current CV</a>
+                                    <a href="{{ route('employee.cv.download') }}" target="_blank">Download current CV</a>
                                 </div>
                             @endif
                         </div>
@@ -121,7 +121,7 @@
                                                     <td>{{ $doc['type'] ?? 'Document' }}</td>
                                                     <td>
                                                         @if(!empty($doc['path']))
-                                                            <a href="{{ \Illuminate\Support\Facades\Storage::url($doc['path']) }}" target="_blank">{{ $doc['name'] ?? basename($doc['path']) }}</a>
+                                                            <a href="{{ route('employee.documents.download', $loop->index) }}" target="_blank">{{ $doc['name'] ?? basename($doc['path']) }}</a>
                                                         @else
                                                             {{ $doc['name'] ?? '-' }}
                                                         @endif

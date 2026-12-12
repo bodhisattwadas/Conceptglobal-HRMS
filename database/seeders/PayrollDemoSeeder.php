@@ -8,10 +8,10 @@ use App\Models\Employee;
 use App\Models\EmployeeBankDetail;
 use App\Models\EmployeeWorkInformation;
 use App\Models\JobPosition;
-use App\Models\PayrollPayslip;
-use App\Models\PayrollPayslipBatch;
 use App\Models\PayrollContract;
 use App\Models\PayrollContributionRegister;
+use App\Models\PayrollPayslip;
+use App\Models\PayrollPayslipBatch;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
 use App\Models\PayrollSalaryStructureRule;
@@ -24,6 +24,10 @@ class PayrollDemoSeeder extends Seeder
 {
     public function run(): void
     {
+        if (app()->isProduction()) {
+            throw new \RuntimeException('PayrollDemoSeeder cannot run in production.');
+        }
+
         $company = Company::updateOrCreate(
             ['name' => 'EYO SOLUTIONS INDIA LLP', 'city' => 'Kolkata', 'zip' => '700091'],
             [
@@ -248,6 +252,7 @@ class PayrollDemoSeeder extends Seeder
             ]
         );
     }
+
     private function createFallbackEmployees(): void
     {
         foreach ([
@@ -296,7 +301,7 @@ class PayrollDemoSeeder extends Seeder
             'leave_rows' => [['type' => 'PL', 'eligible' => 24, 'carried_forward' => 0, 'availed' => $paidLeaves, 'previous_used' => 5 + ($index % 4), 'total_availed' => $paidLeaves + 5 + ($index % 4), 'closing_balance' => 24 - ($paidLeaves + 5 + ($index % 4))]],
             'earnings' => [['BASIC SALARY', $basic], ['HRA', $hra], ['LTA', $lta], ['CHILDREN EDUCATION ALLOWANCE', $education], ['OTHERS', $others]],
             'deductions' => [['PF', $pf], ['PROFESSION TAX', $pt]],
-            'employer_contributions' => [["GROSS EARNING", $gross], ["EMPLOYER'S PROVIDENT FUND", $pf], ["EMPLOYER'S STATE INSURANCE", 0]],
+            'employer_contributions' => [['GROSS EARNING', $gross], ["EMPLOYER'S PROVIDENT FUND", $pf], ["EMPLOYER'S STATE INSURANCE", 0]],
             'ytd_earnings' => [['BASIC SALARY', $basic * $ytdMonths], ['HRA', $hra * $ytdMonths], ['LTA', $lta * $ytdMonths], ['CHILDREN EDUCATION ALLOWANCE', $education * $ytdMonths], ['TAXABLE INCENTIVE', $incentive], ['OTHERS', $others * $ytdMonths]],
             'ytd_deductions' => [['PF', $pf * $ytdMonths], ['PROFESSION TAX', $pt * $ytdMonths]],
         ];
@@ -323,8 +328,3 @@ class PayrollDemoSeeder extends Seeder
         ];
     }
 }
-
-
-
-
-

@@ -142,17 +142,25 @@
 <body>
 <div class="app-shell">
     <aside class="sidebar">
+        @php
+            $authUser = auth()->user();
+            $userInitials = collect(explode(' ', trim((string) ($authUser?->name ?? 'U'))))
+                ->filter()
+                ->map(fn (string $part) => strtoupper(substr($part, 0, 1)))
+                ->take(2)
+                ->implode('') ?: 'U';
+        @endphp
         <div class="d-flex align-items-center gap-3 mb-4">
             <div class="brand-mark">H</div>
             <div>
                 <div class="fw-bold">{{ config('app.name') }}</div>
-                <div class="small text-white-50">Laravel migration</div>
+                <div class="small text-white-50">HR Management Portal</div>
             </div>
         </div>
         <div class="sidebar-user-tools">
             <span class="app-user-chip">
-                <img src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=64&h=64&fit=crop&crop=face" alt="Concept Admin" width="28" height="28" class="rounded-circle">
-                {{ auth()->user()?->name ?? 'User' }}
+                <span class="app-avatar text-dark fw-bold">{{ $userInitials }}</span>
+                {{ $authUser?->name ?? 'User' }}
             </span>
         </div>
 
@@ -198,9 +206,13 @@
                 @php
                     $hasPayrollAdminPermission = auth()->user()?->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']) ?? false;
                 @endphp
-                <a href="{{ route('employee.dashboard') }}" @class(['active' => request()->routeIs('employee.*')])>
+                <a href="{{ route('employee.dashboard') }}" @class(['active' => request()->routeIs('employee.dashboard') || request()->routeIs('employee.profile.*')])>
                     <i class="bi bi-speedometer2"></i>
                     My Dashboard
+                </a>
+                <a href="{{ route('employee.payslips.index') }}" @class(['active' => request()->routeIs('employee.payslips.*')])>
+                    <i class="bi bi-receipt"></i>
+                    My Payslips
                 </a>
                 <a href="{{ route('attendance.check') }}" @class(['active' => request()->routeIs('attendance.*')])>
                     <i class="bi bi-calendar-check"></i>
@@ -221,6 +233,12 @@
                     Payroll
                 </a>
             @endif
+            @auth
+                <a href="{{ route('account.password.edit') }}" @class(['active' => request()->routeIs('account.password.*')])>
+                    <i class="bi bi-key"></i>
+                    Change Password
+                </a>
+            @endauth
             <form method="post" action="{{ route('logout') }}" class="mt-2">
                 @csrf
                 <button class="btn btn-link text-start text-white-50 text-decoration-none px-3">
@@ -235,7 +253,7 @@
         <header class="topbar px-4 py-3 d-flex justify-content-between align-items-center">
             <div>
                 <h1 class="h4 mb-0">{{ $heading ?? 'Dashboard' }}</h1>
-                <div class="text-secondary small">{{ $subheading ?? 'Core HR migration foundation' }}</div>
+                <div class="text-secondary small">{{ $subheading ?? 'Conceptglobal HRMS' }}</div>
             </div>
             <div></div>
         </header>

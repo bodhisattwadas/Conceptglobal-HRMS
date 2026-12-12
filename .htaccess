@@ -1,11 +1,32 @@
+Options -Indexes
+
+<FilesMatch "^\.(?!well-known)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<FilesMatch "^(artisan|composer\.(json|lock)|package(-lock)?\.json|phpunit\.xml(\.dist)?|vite\.config\.(js|ts)|Dockerfile|docker-compose\.ya?ml|error_log|\.env.*|\.htaccess|\.dockerignore|\.editorconfig|\.git.*|README\.md|AGENTS\.md)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Keep existing files/directories in root accessible when needed.
-    RewriteCond %{REQUEST_FILENAME} -f [OR]
-    RewriteCond %{REQUEST_FILENAME} -d
-    RewriteRule ^ - [L]
+    RewriteRule (^|/)\.(?!well-known) - [F,L]
+    RewriteRule ^(artisan|composer\.(json|lock)|package(-lock)?\.json|phpunit\.xml(\.dist)?|vite\.config\.(js|ts)|Dockerfile|docker-compose\.ya?ml|error_log|README\.md|AGENTS\.md)$ - [F,L]
+    RewriteRule ^(app|bootstrap|config|database|docker|docs|resources|routes|tests|timesheet_desktop|vendor|node_modules)(/|$) - [F,L]
 
-    # Send all other requests to /public where Laravel assets and rewrite rules live.
-    RewriteRule ^(.*)$ public/$1 [L]
+    RewriteCond %{REQUEST_URI} !^/\.well-known/
+    RewriteRule ^(?!public/)(.*)$ public/$1 [L]
 </IfModule>

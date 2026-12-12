@@ -10,6 +10,7 @@ use App\Models\TimesheetSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
 
 class DesktopTimesheetApiTest extends TestCase
@@ -537,5 +538,110 @@ class DesktopTimesheetApiTest extends TestCase
             'id' => $timesheet->id,
             'status' => 'submitted',
         ]);
+    }
+
+    public function test_desktop_api_supports_logout_token_ttl_pagination_invalid_time_422_and_login_throttle(): void
+    {
+        $user = User::create([
+            'name' => 'Desktop User',
+            'email' => 'desktop.p105@example.test',
+            'password' => Hash::make('secret-password'),
+        ]);
+        $employee = Employee::create([
+            'user_id' => $user->id,
+            'first_name' => 'Desktop',
+            'last_name' => 'User',
+            'email' => 'desktop.p105@example.test',
+            'is_active' => true,
+        ]);
+        $project = Project::create(['name' => 'API Proj', 'status' => 'active']);
+        $task = ProjectTask::create(['project_id' => $project->id, 'title' => 'API Task', 'planned_hours' => 40, 'status' => 'in_progress']);
+        $project->assignees()->attach($employee->id, ['assigned_at' => now()]);
+
+        // Null last_used_at token is allowed; expired last_used_at (>30d) is rejected with 401 and cleared
+        $rawToken = 'desktop-raw-token-null-last-used';
+        $user->forceFill([
+            'desktop_api_token_hash' => hash('sha256', $rawToken),
+            'desktop_api_token_last_used_at' => null,
+        ])->save();
+
+        $this->withHeader('Authorization', 'Bearer '.$rawToken)
+            ->getJson('/api/desktop/me')
+            ->assertOk();
+
+        // Malformed or out-of-range start_time / end_time returns 422 instead of 500 or rolling over
+        foreach (['not-a-valid-time', '25:99', '99:99:99', '24:00', '12:60', '13:00 AM'] as $badTime) {
+            $this->withHeader('Authorization', 'Bearer '.$rawToken)
+                ->postJson('/api/desktop/timesheets', [
+                    'desktop_uuid' => 'a6fc8d0c-2c8f-48a5-aa09-8021c5c9c9bb',
+                    'project_id' => $project->id,
+                    'project_task_id' => $task->id,
+                    'date' => '2026-07-01',
+                    'start_time' => $badTime,
+                    'end_time' => $badTime,
+                    'hours_spent' => 1,
+                    'description' => 'Bad time',
+                ])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('start_time');
+        }
+
+        // Paginated timesheets include meta
+        for ($i = 1; $i <= 3; $i++) {
+            Timesheet::create([
+                'employee_id' => $employee->id,
+                'project_id' => $project->id,
+                'project_task_id' => $task->id,
+                'date' => "2026-07-0{$i}",
+                'hours_spent' => 1,
+                'description' => "Entry {$i}",
+                'status' => 'draft',
+                'source' => 'desktop',
+            ]);
+        }
+
+        $this->withHeader('Authorization', 'Bearer '.$rawToken)
+            ->getJson('/api/desktop/timesheets?per_page=2&page=1')
+            ->assertOk()
+            ->assertJsonCount(2, 'timesheets')
+            ->assertJsonPath('meta.per_page', 2)
+            ->assertJsonPath('meta.total', 3)
+            ->assertJsonPath('meta.last_page', 2);
+
+        // Logout revokes token
+        $this->withHeader('Authorization', 'Bearer '.$rawToken)
+            ->postJson('/api/desktop/logout')
+            ->assertOk();
+
+        $this->assertNull($user->fresh()->desktop_api_token_hash);
+        $this->withHeader('Authorization', 'Bearer '.$rawToken)
+            ->getJson('/api/desktop/me')
+            ->assertUnauthorized();
+
+        // Expired token (>30 days old) returns 401 and clears hash
+        $expiredToken = 'desktop-expired-token';
+        $user->forceFill([
+            'desktop_api_token_hash' => hash('sha256', $expiredToken),
+            'desktop_api_token_last_used_at' => now()->subDays(31),
+        ])->save();
+
+        $this->withHeader('Authorization', 'Bearer '.$expiredToken)
+            ->getJson('/api/desktop/me')
+            ->assertUnauthorized();
+        $this->assertNull($user->fresh()->desktop_api_token_hash);
+
+        // Desktop login rate-limit returns 429 after 5 failed attempts
+        $throttleEmail = 'desktop.throttle@example.test';
+        RateLimiter::clear(strtolower($throttleEmail).'|127.0.0.1');
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/desktop/login', [
+                'email' => $throttleEmail,
+                'password' => 'wrong',
+            ])->assertStatus(422);
+        }
+        $this->postJson('/api/desktop/login', [
+            'email' => $throttleEmail,
+            'password' => 'wrong',
+        ])->assertStatus(429);
     }
 }

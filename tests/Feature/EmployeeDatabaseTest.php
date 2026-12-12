@@ -6,7 +6,6 @@ use App\Models\Company;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\JobPosition;
-use App\Models\PayrollSalaryStructure;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -139,7 +138,7 @@ class EmployeeDatabaseTest extends TestCase
 
         $employee = Employee::where('email', 'meera@example.test')->firstOrFail();
 
-        $this->assertStringStartsWith('/storage/employees/Meera-Shah-'.$employee->id.'/photo/profile-', $employee->profile_photo_url);
+        $this->assertStringStartsWith('/storage/employees/meera-shah-'.$employee->id.'/photo/profile-', $employee->profile_photo_url);
         Storage::disk('public')->assertExists(str_replace('/storage/', '', $employee->profile_photo_url));
     }
 
@@ -160,6 +159,7 @@ class EmployeeDatabaseTest extends TestCase
     public function test_employee_documents_can_be_uploaded_with_document_types(): void
     {
         Storage::fake('public');
+        Storage::fake('local');
         $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
 
         $response = $this->post(route('employees.store'), [
@@ -177,14 +177,18 @@ class EmployeeDatabaseTest extends TestCase
 
         $employee = Employee::where('email', 'arjun@example.test')->firstOrFail();
         $this->assertNotNull($employee->cv_file_path);
-        Storage::disk('public')->assertExists($employee->cv_file_path);
+        Storage::disk('local')->assertExists($employee->cv_file_path);
+        Storage::disk('public')->assertMissing($employee->cv_file_path);
 
         $this->assertCount(2, $employee->related_document_paths);
         $this->assertSame('PAN Card', $employee->related_document_paths[0]['type']);
         $this->assertSame('Aadhaar Card', $employee->related_document_paths[1]['type']);
-        Storage::disk('public')->assertExists($employee->related_document_paths[0]['path']);
-        Storage::disk('public')->assertExists($employee->related_document_paths[1]['path']);
+        Storage::disk('local')->assertExists($employee->related_document_paths[0]['path']);
+        Storage::disk('local')->assertExists($employee->related_document_paths[1]['path']);
+        Storage::disk('public')->assertMissing($employee->related_document_paths[0]['path']);
+        Storage::disk('public')->assertMissing($employee->related_document_paths[1]['path']);
     }
+
     public function test_employee_payroll_details_can_be_updated(): void
     {
         $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
@@ -259,4 +263,3 @@ class EmployeeDatabaseTest extends TestCase
         Storage::disk('public')->assertMissing('employees/Delete-Me-99/related-documents/doc.pdf');
     }
 }
-

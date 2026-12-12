@@ -6,6 +6,7 @@ use App\Models\Employee;
 use App\Models\PayrollReimbursement;
 use App\Models\PayrollSetting;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -243,16 +244,41 @@ class PayrollReimbursementController extends Controller
             abort(403, 'You do not have permission to approve this reimbursement.');
         }
 
-        if ($reimbursement->status !== 'submitted') {
-            return back()->with('status', 'Only submitted reimbursements can be approved.');
-        }
+        $invalid = DB::transaction(function () use ($request, $reimbursement, $user): bool {
+            $locked = PayrollReimbursement::query()
+                ->with('employee.workInformation')
+                ->lockForUpdate()
+                ->findOrFail($reimbursement->id);
 
-        $reimbursement->update([
-            'status' => 'approved',
-            'approved_at' => now(),
-            'approved_by' => $user->id,
-            'approved_ip' => $request->ip(),
-        ]);
+            if (! $this->canApproveReimbursement($user, $locked)) {
+                abort(403, 'You do not have permission to approve this reimbursement.');
+            }
+
+            if ($locked->status !== 'submitted') {
+                return true;
+            }
+
+            $locked->update([
+                'status' => 'approved',
+                'approved_at' => now(),
+                'approved_by' => $user->id,
+                'approved_ip' => $request->ip(),
+            ]);
+
+            app(AuditLogger::class)->log(
+                'payroll.reimbursement.approved',
+                $locked,
+                ['status' => 'submitted'],
+                ['status' => 'approved'],
+                $request,
+            );
+
+            return false;
+        });
+
+        if ($invalid) {
+            return back()->withErrors(['status' => 'Only submitted reimbursements can be approved.']);
+        }
 
         return back()->with('status', 'Reimbursement approved.');
     }
@@ -266,20 +292,48 @@ class PayrollReimbursementController extends Controller
             abort(403, 'You do not have permission to refuse this reimbursement.');
         }
 
-        if ($reimbursement->status !== 'submitted') {
-            return back()->with('status', 'Only submitted reimbursements can be refused.');
-        }
-
         $data = $request->validate([
             'refusal_reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $reimbursement->update([
-            'status' => 'refused',
-            'refused_at' => now(),
-            'refused_by' => $user->id,
-            'refusal_reason' => $data['refusal_reason'] ?? null,
-        ]);
+        $invalid = DB::transaction(function () use ($request, $reimbursement, $user, $data): bool {
+            $locked = PayrollReimbursement::query()
+                ->with('employee.workInformation')
+                ->lockForUpdate()
+                ->findOrFail($reimbursement->id);
+
+            if (! $this->canApproveReimbursement($user, $locked)) {
+                abort(403, 'You do not have permission to refuse this reimbursement.');
+            }
+
+            if ($locked->status !== 'submitted') {
+                return true;
+            }
+
+            $locked->update([
+                'status' => 'refused',
+                'refused_at' => now(),
+                'refused_by' => $user->id,
+                'refusal_reason' => $data['refusal_reason'] ?? null,
+            ]);
+
+            app(AuditLogger::class)->log(
+                'payroll.reimbursement.refused',
+                $locked,
+                ['status' => 'submitted'],
+                [
+                    'status' => 'refused',
+                    'refusal_reason' => $data['refusal_reason'] ?? null,
+                ],
+                $request,
+            );
+
+            return false;
+        });
+
+        if ($invalid) {
+            return back()->withErrors(['status' => 'Only submitted reimbursements can be refused.']);
+        }
 
         return back()->with('status', 'Reimbursement refused.');
     }
@@ -292,14 +346,34 @@ class PayrollReimbursementController extends Controller
             abort(403, 'You do not have permission to mark reimbursements as paid.');
         }
 
-        if ($reimbursement->status !== 'approved') {
-            return back()->with('status', 'Only approved reimbursements can be marked as paid.');
-        }
+        $invalid = DB::transaction(function () use ($request, $reimbursement): bool {
+            $locked = PayrollReimbursement::query()
+                ->lockForUpdate()
+                ->findOrFail($reimbursement->id);
 
-        $reimbursement->update([
-            'status' => 'paid',
-            'paid_at' => now(),
-        ]);
+            if ($locked->status !== 'approved') {
+                return true;
+            }
+
+            $locked->update([
+                'status' => 'paid',
+                'paid_at' => now(),
+            ]);
+
+            app(AuditLogger::class)->log(
+                'payroll.reimbursement.paid',
+                $locked,
+                ['status' => 'approved'],
+                ['status' => 'paid'],
+                $request,
+            );
+
+            return false;
+        });
+
+        if ($invalid) {
+            return back()->withErrors(['status' => 'Only approved reimbursements can be marked as paid.']);
+        }
 
         return back()->with('status', 'Reimbursement marked as paid.');
     }

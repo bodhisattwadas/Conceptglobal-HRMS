@@ -4,12 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\Employee;
 use App\Models\MasterSetting;
+use App\Models\PayrollPayslip;
 use App\Models\Timesheet;
+use App\Services\Payroll\PayslipSnapshotService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 
 class EmployeePortalController extends Controller
 {
@@ -81,10 +85,11 @@ class EmployeePortalController extends Controller
 
         if ($request->hasFile('cv_file')) {
             if ($employee->cv_file_path) {
+                Storage::disk('local')->delete($employee->cv_file_path);
                 Storage::disk('public')->delete($employee->cv_file_path);
             }
 
-            $data['cv_file_path'] = $this->storeNamedPublicFile($request->file('cv_file'), $this->employeeFolder($employee).'/cv', 'cv');
+            $data['cv_file_path'] = $this->storeNamedPrivateFile($request->file('cv_file'), $this->employeeFolder($employee).'/cv', 'cv');
         }
 
         if ($request->hasFile('related_documents')) {
@@ -95,12 +100,13 @@ class EmployeePortalController extends Controller
             foreach ($request->file('related_documents', []) as $index => $file) {
                 if ($file) {
                     $type = trim((string) ($documentTypes[$index] ?? ''));
-                    $path = $this->storeNamedPublicFile($file, $this->employeeFolder($employee).'/related-documents', $type ?: 'document');
+                    $path = $this->storeNamedPrivateFile($file, $this->employeeFolder($employee).'/related-documents', $type ?: 'document');
 
                     $newDocs[] = [
                         'type' => $type ?: 'Document',
                         'name' => $file->getClientOriginalName(),
                         'path' => $path,
+                        'download_name' => basename($path),
                         'uploaded_at' => now()->toDateTimeString(),
                     ];
                 }
@@ -117,6 +123,74 @@ class EmployeePortalController extends Controller
         return redirect()->route('employee.dashboard')->with('status', 'Profile updated.');
     }
 
+    public function downloadCv(Request $request)
+    {
+        $employee = $this->employeeFor($request);
+
+        abort_unless($employee->cv_file_path && Storage::disk('local')->exists($employee->cv_file_path), 404);
+
+        return Storage::disk('local')->download($employee->cv_file_path, basename($employee->cv_file_path));
+    }
+
+    public function downloadDocument(Request $request, int $documentIndex)
+    {
+        $employee = $this->employeeFor($request);
+        $documents = collect($employee->related_document_paths ?? []);
+        $document = $documents->get($documentIndex);
+
+        abort_unless(is_array($document) && ! empty($document['path']), 404);
+        abort_unless(Storage::disk('local')->exists($document['path']), 404);
+
+        $downloadName = $document['download_name'] ?? basename((string) $document['path']);
+
+        return Storage::disk('local')->download($document['path'], $downloadName);
+    }
+
+    public function payslips(Request $request): View
+    {
+        $employee = $this->employeeFor($request);
+
+        $payslips = PayrollPayslip::query()
+            ->with('batch')
+            ->where('employee_id', $employee->id)
+            ->whereIn('status', ['approved', 'done'])
+            ->latest('date_to')
+            ->latest('id')
+            ->paginate(15)
+            ->withQueryString();
+
+        return view('employee-portal.payslips', [
+            'employee' => $employee,
+            'payslips' => $payslips,
+        ]);
+    }
+
+    public function downloadPayslip(Request $request, PayrollPayslip $payslip, PayslipSnapshotService $snapshots): Response
+    {
+        $employee = $this->employeeFor($request);
+
+        abort_unless(
+            $payslip->employee_id === $employee->id && in_array($payslip->status, ['approved', 'done'], true),
+            403
+        );
+
+        $payslip->load('employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail', 'batch');
+        if (! $payslip->calculation_snapshot) {
+            $snapshots->persist($payslip);
+            $payslip->refresh()->load('employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail', 'batch');
+        }
+
+        $slip = $payslip->calculation_snapshot;
+        $slip['company'] = $snapshots->companyHeader($payslip->employee);
+
+        $pdf = Pdf::loadView('payroll.payslip-pdf', [
+            'payslip' => $payslip,
+            'slip' => $slip,
+        ])->setPaper('a4');
+
+        return $pdf->download(($payslip->reference ?: 'payslip').'.pdf');
+    }
+
     private function employeeFor(Request $request): Employee
     {
         return $request->user()->employee()->firstOrFail();
@@ -130,19 +204,19 @@ class EmployeePortalController extends Controller
         return $file->storeAs($this->employeeFolder($employee).'/photo', $filename.'-'.now()->format('YmdHis').'.'.$extension, 'public');
     }
 
-    private function storeNamedPublicFile($file, string $folder, string $fallbackName): string
+    private function storeNamedPrivateFile($file, string $folder, string $fallbackName): string
     {
-        $extension = $file->extension() ?: $file->getClientOriginalExtension();
-        $name = Str::slug(pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME)) ?: Str::slug($fallbackName);
+        $extension = $file->extension() ?: $file->getClientOriginalExtension() ?: 'bin';
+        $name = Str::slug(pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME)) ?: Str::slug($fallbackName) ?: 'document';
+        $uuid = (string) Str::uuid();
 
-        return $file->storeAs($folder, $name.'-'.now()->format('YmdHis').'.'.$extension, 'public');
+        return $file->storeAs($folder, $name.'-'.now()->format('YmdHis').'-'.$uuid.'.'.$extension, 'local');
     }
 
     private function employeeFolder(Employee $employee): string
     {
         $name = trim($employee->full_name) !== '' ? $employee->full_name : 'Employee';
-        $cleanName = preg_replace('/[^A-Za-z0-9]+/', '-', $name) ?: 'Employee';
-        $cleanName = trim($cleanName, '-');
+        $cleanName = Str::slug($name) ?: 'employee';
 
         return 'employees/'.$cleanName.'-'.$employee->id;
     }

@@ -93,7 +93,7 @@
                                     <td><a href="{{ route('employees.show', $employee) }}">{{ $employee->full_name }}</a></td>
                                     <td><i class="bi bi-clock-history text-secondary"></i> No activity scheduled</td>
                                     <td>{{ $employee->is_active ? 'Active' : 'Archived' }}</td>
-                                    <td>Mitchell Admin</td>
+                                    <td>{{ $employee->workInformation?->reportingManager?->full_name ?? 'HR' }}</td>
                                 </tr>
                             @endforeach
                         </tbody>
@@ -112,7 +112,7 @@
                                 <div class="odoo-card-copy">
                                     <div class="odoo-card-head">
                                         <a href="{{ route('employees.show', $employee) }}">{{ $employee->full_name }}</a>
-                                        <i @class(['odoo-dot', 'online' => $employee->full_name === 'Mitchell Admin'])></i>
+                                        <i @class(['odoo-dot', 'online' => $employee->is_active])></i>
                                     </div>
                                     <div class="odoo-job">{{ $employee->workInformation?->jobPosition?->name ?? 'Employee' }}</div>
                                     <div class="odoo-tags">
@@ -127,9 +127,6 @@
                                     <div>{{ $employee->workInformation?->work_mobile ?? $employee->phone }}</div>
                                 </div>
                                 <i class="bi bi-clock odoo-card-clock"></i>
-                                @if (in_array($employee->full_name, ['Mitchell Admin', 'Marc Demo'], true))
-                                    <i class="bi bi-chat-fill odoo-card-chat"></i>
-                                @endif
                             </article>
                         @empty
                             <div class="odoo-empty">No employees match these filters.</div>

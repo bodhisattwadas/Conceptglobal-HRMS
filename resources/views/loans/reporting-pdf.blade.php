@@ -25,15 +25,35 @@
     </style>
 </head>
 <body>
+    @php
+        $resolveSymbol = static function (?string $code): string {
+            $normalized = strtoupper(trim((string) ($code ?: 'INR')));
+
+            return match ($normalized) {
+                'INR' => 'Rs.',
+                'USD' => '$',
+                'EUR' => 'EUR',
+                'GBP' => 'GBP',
+                'AED' => 'AED',
+                'SGD' => 'S$',
+                'AUD' => 'A$',
+                'CAD' => 'C$',
+                'JPY' => 'JPY',
+                default => $normalized ?: 'Rs.',
+            };
+        };
+        $defaultCurrencyCode = $currencyCode ?? (\App\Models\LoanSetting::query()->value('default_currency_code') ?: 'INR');
+        $defaultCurrencySymbol = $resolveSymbol($defaultCurrencyCode);
+    @endphp
     <h1>Loan Report</h1>
     <div class="muted">Generated on {{ $generatedAt->format('d/m/Y H:i') }}</div>
 
     <table class="metrics">
         <tr>
             <td><span>Total Loans</span><strong>{{ number_format($summary['loan_count']) }}</strong></td>
-            <td><span>Total Issued</span><strong>Rs. {{ number_format((float) $summary['total_issued'], 2) }}</strong></td>
-            <td><span>Total Repaid</span><strong>Rs. {{ number_format((float) $summary['total_paid'], 2) }}</strong></td>
-            <td><span>Outstanding</span><strong>Rs. {{ number_format((float) $summary['total_balance'], 2) }}</strong></td>
+            <td><span>Total Issued</span><strong>{{ $defaultCurrencySymbol }} {{ number_format((float) $summary['total_issued'], 2) }}</strong></td>
+            <td><span>Total Repaid</span><strong>{{ $defaultCurrencySymbol }} {{ number_format((float) $summary['total_paid'], 2) }}</strong></td>
+            <td><span>Outstanding</span><strong>{{ $defaultCurrencySymbol }} {{ number_format((float) $summary['total_balance'], 2) }}</strong></td>
             <td><span>Pending Installments</span><strong>{{ number_format($summary['pending_installments']) }}</strong></td>
             <td><span>Overdue</span><strong>{{ number_format($summary['overdue_installments']) }}</strong></td>
         </tr>
@@ -47,9 +67,9 @@
             <tr>
                 <td>{{ $row['employee']?->full_name ?? 'Unknown' }}</td>
                 <td class="amount">{{ $row['loan_count'] }}</td>
-                <td class="amount">Rs. {{ number_format((float) $row['issued'], 2) }}</td>
-                <td class="amount">Rs. {{ number_format((float) $row['paid'], 2) }}</td>
-                <td class="amount">Rs. {{ number_format((float) $row['balance'], 2) }}</td>
+                <td class="amount">{{ $defaultCurrencySymbol }} {{ number_format((float) $row['issued'], 2) }}</td>
+                <td class="amount">{{ $defaultCurrencySymbol }} {{ number_format((float) $row['paid'], 2) }}</td>
+                <td class="amount">{{ $defaultCurrencySymbol }} {{ number_format((float) $row['balance'], 2) }}</td>
             </tr>
         @empty
             <tr><td colspan="5" class="empty">No loans found.</td></tr>
@@ -62,7 +82,7 @@
         <thead><tr><th>Month</th><th class="amount">Collected</th></tr></thead>
         <tbody>
         @forelse($monthlyCollections as $row)
-            <tr><td>{{ $row['month'] }}</td><td class="amount">Rs. {{ number_format((float) $row['paid'], 2) }}</td></tr>
+            <tr><td>{{ $row['month'] }}</td><td class="amount">{{ $defaultCurrencySymbol }} {{ number_format((float) $row['paid'], 2) }}</td></tr>
         @empty
             <tr><td colspan="2" class="empty">No repayments recorded.</td></tr>
         @endforelse
@@ -74,12 +94,13 @@
         <thead><tr><th>Due Date</th><th>Loan</th><th>Employee</th><th class="amount">Amount</th><th class="amount">Remaining</th><th>Status</th></tr></thead>
         <tbody>
         @forelse($upcomingDues as $installment)
+            @php($rowSymbol = $resolveSymbol($installment->loan?->currency_code ?: $defaultCurrencyCode))
             <tr>
                 <td>{{ $installment->payment_date?->format('d/m/Y') }}</td>
                 <td>{{ $installment->loan?->loan_number }}</td>
                 <td>{{ $installment->loan?->employee?->full_name }}</td>
-                <td class="amount">Rs. {{ number_format((float) $installment->amount, 2) }}</td>
-                <td class="amount">Rs. {{ number_format((float) $installment->remaining_amount, 2) }}</td>
+                <td class="amount">{{ $rowSymbol }} {{ number_format((float) $installment->amount, 2) }}</td>
+                <td class="amount">{{ $rowSymbol }} {{ number_format((float) $installment->remaining_amount, 2) }}</td>
                 <td><span class="status {{ $installment->status }}">{{ ucfirst($installment->status) }}</span></td>
             </tr>
         @empty

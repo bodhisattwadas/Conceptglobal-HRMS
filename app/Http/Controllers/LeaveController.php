@@ -7,22 +7,28 @@ use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveSetting;
 use App\Models\LeaveType;
+use App\Models\WorkFromHomeDay;
+use App\Services\AuditLogger;
 use App\Services\LeaveBalanceService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class LeaveController extends Controller
 {
-    public function __construct(private readonly LeaveBalanceService $leaveBalance) {}
+    public function __construct(
+        private readonly LeaveBalanceService $leaveBalance,
+        private readonly AuditLogger $auditLogger,
+    ) {}
 
     public function myLeaves(Request $request): View
     {
-        $year = (int) $request->integer('year', now()->year);
+        $year = $this->resolveFinancialYear($request);
         $user = $request->user();
         $isSuperAdmin = $user?->isSuperAdmin() ?? false;
 
@@ -121,7 +127,8 @@ class LeaveController extends Controller
     public function requests(Request $request): View
     {
         $status = $request->string('status')->toString();
-        $year = (int) $request->integer('year', now()->year);
+        $year = $this->resolveFinancialYear($request);
+        [$fyStart, $fyEnd] = $this->leaveBalance->financialYearBounds($year);
         $user = $request->user();
         $isSuperAdmin = $user?->isSuperAdmin() ?? false;
         $scopedEmployee = null;
@@ -135,7 +142,8 @@ class LeaveController extends Controller
             ->notWorkFromHome()
             ->when($scopedEmployee, fn ($query) => $query->where('employee_id', $scopedEmployee->id))
             ->when($status !== '', fn ($query) => $query->where('status', $status))
-            ->whereYear('from_date', $year)
+            ->whereDate('from_date', '>=', $fyStart->toDateString())
+            ->whereDate('from_date', '<=', $fyEnd->toDateString())
             ->latest()
             ->paginate(20)
             ->withQueryString();
@@ -167,13 +175,15 @@ class LeaveController extends Controller
 
     public function reporting(Request $request): View
     {
-        $year = (int) $request->integer('year', now()->year);
+        $year = $this->resolveFinancialYear($request);
+        [$fyStart, $fyEnd] = $this->leaveBalance->financialYearBounds($year);
         $employees = Employee::active()->orderBy('first_name')->get();
         $employeeBalances = $employees->map(fn (Employee $employee) => $this->employeeBalanceRow($employee, $year));
         $approvedRequests = LeaveRequest::with('employee', 'leaveType')
             ->notWorkFromHome()
             ->where('status', 'approved')
-            ->whereYear('from_date', $year)
+            ->whereDate('from_date', '>=', $fyStart->toDateString())
+            ->whereDate('from_date', '<=', $fyEnd->toDateString())
             ->get();
 
         return view('leaves.reporting', [
@@ -189,7 +199,7 @@ class LeaveController extends Controller
     public function createRequest(): View
     {
         $request = request();
-        $year = (int) $request->integer('year', now()->year);
+        $year = $this->resolveFinancialYear($request);
         $user = $request->user();
         $isSuperAdmin = $user?->isSuperAdmin() ?? false;
 
@@ -241,37 +251,73 @@ class LeaveController extends Controller
             $data['employee_id'] = $ownEmployee->id;
         }
 
-        $employee = Employee::findOrFail($data['employee_id']);
         $leaveType = LeaveType::findOrFail($data['leave_type_id']);
         if ($leaveType->isWorkFromHome()) {
             throw ValidationException::withMessages([
                 'leave_type_id' => 'Use the Work From Home module to create this request.',
             ]);
         }
-        $days = $this->durationDays($data['from_date'], $data['to_date']);
-        $year = Carbon::parse($data['from_date'])->year;
-        $remaining = $this->remainingLeaveDays($employee, $year);
+
+        $timezone = $this->businessTimezone();
+        $fromDate = Carbon::parse($data['from_date'], $timezone)->toDateString();
+        $toDate = Carbon::parse($data['to_date'], $timezone)->toDateString();
+        $days = $this->durationDays($fromDate, $toDate);
+        $year = $this->leaveBalance->financialYearForDate(Carbon::parse($fromDate, $timezone));
         $settings = $this->leaveSettings();
 
-        if ($leaveType->is_paid && $days > $remaining) {
-            throw ValidationException::withMessages([
-                'from_date' => "This employee has only {$remaining} leave day(s) remaining for {$year}.",
+        $requestModel = DB::transaction(function () use ($request, $data, $leaveType, $fromDate, $toDate, $days, $year, $settings): LeaveRequest {
+            $employee = Employee::query()->lockForUpdate()->findOrFail($data['employee_id']);
+
+            $hasLeaveOverlap = LeaveRequest::query()
+                ->where('employee_id', $employee->id)
+                ->whereIn('status', ['to_approve', 'approved'])
+                ->whereDate('from_date', '<=', $toDate)
+                ->whereDate('to_date', '>=', $fromDate)
+                ->exists();
+
+            if ($hasLeaveOverlap) {
+                throw ValidationException::withMessages([
+                    'from_date' => 'These dates overlap an existing pending or approved leave or Work From Home request.',
+                ]);
+            }
+
+            $hasWfhDayOverlap = WorkFromHomeDay::query()
+                ->where('employee_id', $employee->id)
+                ->whereIn('status', ['intimated', 'to_approve', 'approved'])
+                ->whereDate('wfh_date', '>=', $fromDate)
+                ->whereDate('wfh_date', '<=', $toDate)
+                ->exists();
+
+            if ($hasWfhDayOverlap) {
+                throw ValidationException::withMessages([
+                    'from_date' => 'These dates overlap an existing Work From Home request.',
+                ]);
+            }
+
+            $remaining = $this->remainingLeaveDays($employee, $year);
+
+            if ($leaveType->is_paid && $days > $remaining) {
+                throw ValidationException::withMessages([
+                    'from_date' => "This employee has only {$remaining} leave day(s) remaining for {$this->leaveBalance->financialYearLabel($year)}.",
+                ]);
+            }
+
+            $status = $settings->approval_required ? 'to_approve' : 'approved';
+            $now = $this->businessNow();
+
+            return LeaveRequest::create([
+                ...$data,
+                'employee_id' => $employee->id,
+                'duration_days' => $days,
+                'duration_hours' => $days * 8,
+                'remaining_legal_leaves' => $leaveType->is_paid ? max(0, $remaining - ($status === 'approved' ? $days : 0)) : $remaining,
+                'status' => $status,
+                'requested_at' => $now,
+                'approved_at' => $status === 'approved' ? $now : null,
+                'approved_by' => $status === 'approved' ? $this->actorName() : null,
+                'approved_ip' => $status === 'approved' ? $request->ip() : null,
             ]);
-        }
-
-        $status = $settings->approval_required ? 'to_approve' : 'approved';
-
-        $requestModel = LeaveRequest::create([
-            ...$data,
-            'duration_days' => $days,
-            'duration_hours' => $days * 8,
-            'remaining_legal_leaves' => $leaveType->is_paid ? max(0, $remaining - ($status === 'approved' ? $days : 0)) : $remaining,
-            'status' => $status,
-            'requested_at' => now(),
-            'approved_at' => $status === 'approved' ? now() : null,
-            'approved_by' => $status === 'approved' ? $this->actorName() : null,
-            'approved_ip' => $status === 'approved' ? $request->ip() : null,
-        ]);
+        });
 
         return redirect()->route('leaves.requests.show', $requestModel)->with('status', 'Leave request created.');
     }
@@ -287,7 +333,7 @@ class LeaveController extends Controller
         }
 
         $leaveRequest->load('employee', 'leaveType', 'company', 'pendingWorks');
-        $year = $leaveRequest->from_date->year;
+        $year = $this->leaveBalance->financialYearForDate($leaveRequest->from_date);
 
         return view('leaves.request-show', [
             'leaveRequest' => $leaveRequest,
@@ -303,24 +349,82 @@ class LeaveController extends Controller
             abort(403);
         }
 
-        $leaveRequest->load('employee', 'leaveType');
-        $year = $leaveRequest->from_date->year;
-        $remaining = $this->remainingLeaveDays($leaveRequest->employee, $year, $leaveRequest);
+        DB::transaction(function () use ($request, $leaveRequest): void {
+            $employee = Employee::query()->lockForUpdate()->findOrFail($leaveRequest->employee_id);
+            $locked = LeaveRequest::query()
+                ->with('leaveType')
+                ->lockForUpdate()
+                ->findOrFail($leaveRequest->id);
 
-        if ($leaveRequest->leaveType->is_paid && (float) $leaveRequest->duration_days > $remaining) {
-            return back()->withErrors(['leave' => "Cannot approve. Only {$remaining} leave day(s) remain for {$year}."]);
-        }
+            abort_if($locked->isWorkFromHome(), 404);
 
-        $leaveRequest->update([
-            'status' => 'approved',
-            'remaining_legal_leaves' => $leaveRequest->leaveType->is_paid ? max(0, $remaining - (float) $leaveRequest->duration_days) : $remaining,
-            'approved_at' => now(),
-            'approved_by' => $this->actorName(),
-            'approved_ip' => $request->ip(),
-            'refused_at' => null,
-            'refused_by' => null,
-            'refused_ip' => null,
-        ]);
+            if ($locked->status !== 'to_approve') {
+                throw ValidationException::withMessages([
+                    'leave' => "Only requests pending approval can be approved (current status: {$locked->status}).",
+                ]);
+            }
+
+            $fromDate = $locked->from_date->toDateString();
+            $toDate = $locked->to_date->toDateString();
+
+            $hasApprovedOverlap = LeaveRequest::query()
+                ->where('employee_id', $employee->id)
+                ->whereKeyNot($locked->id)
+                ->where('status', 'approved')
+                ->whereDate('from_date', '<=', $toDate)
+                ->whereDate('to_date', '>=', $fromDate)
+                ->exists();
+
+            if ($hasApprovedOverlap) {
+                throw ValidationException::withMessages([
+                    'leave' => 'Cannot approve because these dates overlap an existing approved leave or Work From Home request.',
+                ]);
+            }
+
+            $hasWfhDayOverlap = WorkFromHomeDay::query()
+                ->where('employee_id', $employee->id)
+                ->whereIn('status', ['intimated', 'to_approve', 'approved'])
+                ->whereDate('wfh_date', '>=', $fromDate)
+                ->whereDate('wfh_date', '<=', $toDate)
+                ->exists();
+
+            if ($hasWfhDayOverlap) {
+                throw ValidationException::withMessages([
+                    'leave' => 'Cannot approve because these dates overlap an active Work From Home day.',
+                ]);
+            }
+
+            $year = $this->leaveBalance->financialYearForDate($locked->from_date);
+            $remaining = $this->remainingLeaveDays($employee, $year, $locked);
+
+            if ($locked->leaveType->is_paid && (float) $locked->duration_days > $remaining) {
+                throw ValidationException::withMessages([
+                    'leave' => "Cannot approve. Only {$remaining} leave day(s) remain for {$this->leaveBalance->financialYearLabel($year)}.",
+                ]);
+            }
+
+            $oldStatus = $locked->status;
+            $now = $this->businessNow();
+
+            $locked->update([
+                'status' => 'approved',
+                'remaining_legal_leaves' => $locked->leaveType->is_paid ? max(0, $remaining - (float) $locked->duration_days) : $remaining,
+                'approved_at' => $now,
+                'approved_by' => $this->actorName(),
+                'approved_ip' => $request->ip(),
+                'refused_at' => null,
+                'refused_by' => null,
+                'refused_ip' => null,
+            ]);
+
+            $this->auditLogger->log(
+                'leave.approved',
+                $locked,
+                ['status' => $oldStatus],
+                ['status' => 'approved', 'duration_days' => (float) $locked->duration_days],
+                $request
+            );
+        });
 
         return back()->with('status', 'Leave request approved.');
     }
@@ -332,12 +436,32 @@ class LeaveController extends Controller
             abort(403);
         }
 
-        $leaveRequest->update([
-            'status' => 'refused',
-            'refused_at' => now(),
-            'refused_by' => $this->actorName(),
-            'refused_ip' => $request->ip(),
-        ]);
+        DB::transaction(function () use ($request, $leaveRequest): void {
+            $locked = LeaveRequest::query()->lockForUpdate()->findOrFail($leaveRequest->id);
+            abort_if($locked->isWorkFromHome(), 404);
+
+            if ($locked->status !== 'to_approve') {
+                throw ValidationException::withMessages([
+                    'leave' => "Only requests pending approval can be refused (current status: {$locked->status}).",
+                ]);
+            }
+
+            $oldStatus = $locked->status;
+            $locked->update([
+                'status' => 'refused',
+                'refused_at' => $this->businessNow(),
+                'refused_by' => $this->actorName(),
+                'refused_ip' => $request->ip(),
+            ]);
+
+            $this->auditLogger->log(
+                'leave.refused',
+                $locked,
+                ['status' => $oldStatus],
+                ['status' => 'refused'],
+                $request
+            );
+        });
 
         return back()->with('status', 'Leave request refused.');
     }
@@ -349,15 +473,35 @@ class LeaveController extends Controller
             abort(403);
         }
 
-        $leaveRequest->update([
-            'status' => 'draft',
-            'approved_at' => null,
-            'approved_by' => null,
-            'approved_ip' => null,
-            'refused_at' => null,
-            'refused_by' => null,
-            'refused_ip' => null,
-        ]);
+        DB::transaction(function () use ($request, $leaveRequest): void {
+            $locked = LeaveRequest::query()->lockForUpdate()->findOrFail($leaveRequest->id);
+            abort_if($locked->isWorkFromHome(), 404);
+
+            if (! in_array($locked->status, ['to_approve', 'refused'], true)) {
+                throw ValidationException::withMessages([
+                    'leave' => "Only pending or refused leave requests can be moved to draft (current status: {$locked->status}).",
+                ]);
+            }
+
+            $oldStatus = $locked->status;
+            $locked->update([
+                'status' => 'draft',
+                'approved_at' => null,
+                'approved_by' => null,
+                'approved_ip' => null,
+                'refused_at' => null,
+                'refused_by' => null,
+                'refused_ip' => null,
+            ]);
+
+            $this->auditLogger->log(
+                'leave.marked_draft',
+                $locked,
+                ['status' => $oldStatus],
+                ['status' => 'draft'],
+                $request
+            );
+        });
 
         return back()->with('status', 'Leave request moved to draft.');
     }
@@ -447,11 +591,14 @@ class LeaveController extends Controller
 
     private function leaveRequestSummary(int $year, string $status = '', ?Employee $scopedEmployee = null): array
     {
+        [$fyStart, $fyEnd] = $this->leaveBalance->financialYearBounds($year);
+
         $requests = LeaveRequest::with('employee', 'leaveType')
             ->notWorkFromHome()
             ->when($scopedEmployee, fn ($query) => $query->where('employee_id', $scopedEmployee->id))
             ->when($status !== '', fn ($query) => $query->where('status', $status))
-            ->whereYear('from_date', $year)
+            ->whereDate('from_date', '>=', $fyStart->toDateString())
+            ->whereDate('from_date', '<=', $fyEnd->toDateString())
             ->get();
 
         if ($scopedEmployee) {
@@ -489,7 +636,13 @@ class LeaveController extends Controller
 
     private function leaveSummary(int $year, ?Collection $employeeBalances = null): array
     {
-        $requests = LeaveRequest::with('leaveType')->notWorkFromHome()->whereYear('from_date', $year)->get();
+        [$fyStart, $fyEnd] = $this->leaveBalance->financialYearBounds($year);
+
+        $requests = LeaveRequest::with('leaveType')
+            ->notWorkFromHome()
+            ->whereDate('from_date', '>=', $fyStart->toDateString())
+            ->whereDate('from_date', '<=', $fyEnd->toDateString())
+            ->get();
         $balances = $employeeBalances ?? Employee::active()->get()->map(fn (Employee $employee) => $this->employeeBalanceRow($employee, $year));
 
         return [
@@ -523,6 +676,27 @@ class LeaveController extends Controller
 
     private function actorName(): string
     {
-        return auth()->user()?->name ?? 'Horilla Admin';
+        return auth()->user()?->name ?? 'System';
+    }
+
+    private function resolveFinancialYear(Request $request): int
+    {
+        if ($request->filled('year') && is_numeric($request->input('year'))) {
+            return (int) $request->integer('year');
+        }
+
+        return $this->leaveBalance->financialYearForDate($this->businessNow());
+    }
+
+    private function businessTimezone(): string
+    {
+        $timezone = config('app.timezone', 'Asia/Kolkata');
+
+        return is_string($timezone) && trim($timezone) !== '' ? trim($timezone) : 'Asia/Kolkata';
+    }
+
+    private function businessNow(): Carbon
+    {
+        return Carbon::now($this->businessTimezone());
     }
 }

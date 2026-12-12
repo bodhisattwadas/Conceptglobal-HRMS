@@ -455,7 +455,7 @@ class PayrollReimbursementAndDeductionsTest extends TestCase
 
         // Applied deduction cannot be waived
         $this->actingAs($hrUser)->post(route('payroll.deductions.waive', $kept))
-            ->assertSessionHas('status', 'Applied deductions cannot be waived.');
+            ->assertSessionHasErrors(['status' => 'Applied deductions cannot be waived.']);
         $this->assertSame('applied', $kept->fresh()->status);
 
         // Snapshot service directly preserves the applied deduction line

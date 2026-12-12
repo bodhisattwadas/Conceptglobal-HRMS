@@ -6,7 +6,7 @@
         <div class="hr-toolbar">
             <div>
                 <h1 class="hr-title">Departments</h1>
-                <a href="#" class="hr-primary">Create</a>
+                <a href="{{ route('organization.index') }}" class="hr-primary">Create</a>
             </div>
             <div class="hr-search">
                 <form>
@@ -15,7 +15,7 @@
                 </form>
                 <div class="hr-tools"><span><i class="bi bi-funnel-fill"></i> Filters</span><span><i class="bi bi-list"></i> Group By</span><span><i class="bi bi-star-fill"></i> Favorites</span></div>
             </div>
-            <div class="hr-pager"><span>1-5 / 5</span><i class="bi bi-chevron-left"></i><i class="bi bi-chevron-right"></i><span class="hr-view"><i class="bi bi-grid-3x3-gap-fill"></i></span><i class="bi bi-list-ul"></i></div>
+            <div class="hr-pager"><span>{{ $departments->count() ? '1-'.$departments->count() : '0' }} / {{ $departments->count() }}</span><i class="bi bi-chevron-left"></i><i class="bi bi-chevron-right"></i><span class="hr-view"><i class="bi bi-grid-3x3-gap-fill"></i></span><i class="bi bi-list-ul"></i></div>
         </div>
         <div class="hr-department-grid">
             @foreach ($departments as $department)

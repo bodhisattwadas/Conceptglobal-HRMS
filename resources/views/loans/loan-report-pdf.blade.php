@@ -31,15 +31,30 @@
     </style>
 </head>
 <body>
+    @php
+        $currencyCode = strtoupper(trim((string) ($loan->currency_code ?: 'INR')));
+        $currencySymbol = match ($currencyCode) {
+            'INR' => 'Rs.',
+            'USD' => '$',
+            'EUR' => 'EUR',
+            'GBP' => 'GBP',
+            'AED' => 'AED',
+            'SGD' => 'S$',
+            'AUD' => 'A$',
+            'CAD' => 'C$',
+            'JPY' => 'JPY',
+            default => $currencyCode ?: 'Rs.',
+        };
+    @endphp
     <h1>Loan Report / {{ $loan->loan_number }}</h1>
     <div class="muted">Generated on {{ $generatedAt->format('d/m/Y H:i') }}</div>
 
     <table class="summary">
         <tr>
-            <td><span>Loan Amount</span><strong>Rs. {{ number_format((float) $loan->loan_amount, 2) }}</strong></td>
-            <td><span>Total Scheduled</span><strong>Rs. {{ number_format((float) $loan->total_amount, 2) }}</strong></td>
-            <td><span>Total Repaid</span><strong>Rs. {{ number_format((float) $loan->total_paid_amount, 2) }}</strong></td>
-            <td><span>Balance</span><strong>Rs. {{ number_format((float) $loan->balance_amount, 2) }}</strong></td>
+            <td><span>Loan Amount</span><strong>{{ $currencySymbol }} {{ number_format((float) $loan->loan_amount, 2) }}</strong></td>
+            <td><span>Total Scheduled</span><strong>{{ $currencySymbol }} {{ number_format((float) $loan->total_amount, 2) }}</strong></td>
+            <td><span>Total Repaid</span><strong>{{ $currencySymbol }} {{ number_format((float) $loan->total_paid_amount, 2) }}</strong></td>
+            <td><span>Balance</span><strong>{{ $currencySymbol }} {{ number_format((float) $loan->balance_amount, 2) }}</strong></td>
         </tr>
     </table>
 
@@ -55,7 +70,7 @@
         </tr>
         <tr>
             <th>Company</th><td>{{ $loan->company?->name }}</td>
-            <th>Currency</th><td>{{ $loan->currency_code }}</td>
+            <th>Currency</th><td>{{ $currencyCode }}</td>
         </tr>
         <tr>
             <th>Request Date</th><td>{{ $loan->request_date?->format('d/m/Y') }}</td>
@@ -91,9 +106,9 @@
             <tr>
                 <td>{{ $installment->installment_no }}</td>
                 <td>{{ $installment->payment_date?->format('d/m/Y') }}</td>
-                <td class="amount">Rs. {{ number_format((float) $installment->amount, 2) }}</td>
-                <td class="amount">Rs. {{ number_format((float) $installment->paid_amount, 2) }}</td>
-                <td class="amount">Rs. {{ number_format((float) $installment->remaining_amount, 2) }}</td>
+                <td class="amount">{{ $currencySymbol }} {{ number_format((float) $installment->amount, 2) }}</td>
+                <td class="amount">{{ $currencySymbol }} {{ number_format((float) $installment->paid_amount, 2) }}</td>
+                <td class="amount">{{ $currencySymbol }} {{ number_format((float) $installment->remaining_amount, 2) }}</td>
                 <td>{{ $installment->paid_date?->format('d/m/Y') ?: '-' }}</td>
                 <td>{{ $installment->payment_method ? str_replace('_', ' ', ucfirst($installment->payment_method)) : '-' }}</td>
                 <td>{{ $installment->payment_reference ?: '-' }}</td>

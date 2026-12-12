@@ -5,17 +5,36 @@ namespace App\Services\Payroll;
 class AmountInWordsService
 {
     private array $ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+
     private array $tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
 
     public function convert(float|int|string $amount): string
     {
-        $number = (int) round((float) $amount);
+        $normalized = round((float) $amount, 2);
 
-        if ($number === 0) {
+        if ($normalized == 0.0) {
             return 'Zero Only';
         }
 
-        return trim($this->convertNumber($number)).' Only';
+        $isNegative = $normalized < 0;
+        $totalPaise = (int) round(abs($normalized) * 100);
+        $rupees = intdiv($totalPaise, 100);
+        $paise = $totalPaise % 100;
+
+        $parts = [];
+
+        if ($rupees > 0) {
+            $parts[] = trim($this->convertNumber($rupees));
+        }
+
+        if ($paise > 0) {
+            $paiseWords = trim($this->convertNumber($paise)).' Paise';
+            $parts[] = $rupees > 0 ? 'and '.$paiseWords : $paiseWords;
+        }
+
+        $words = implode(' ', $parts).' Only';
+
+        return $isNegative ? 'Minus '.$words : $words;
     }
 
     private function convertNumber(int $number): string

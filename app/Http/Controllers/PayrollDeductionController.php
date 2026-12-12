@@ -5,10 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\Employee;
 use App\Models\PayrollDeduction;
 use App\Models\User;
+use App\Services\AuditLogger;
 use App\Services\LeaveBalanceService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class PayrollDeductionController extends Controller
@@ -90,7 +92,7 @@ class PayrollDeductionController extends Controller
 
         $date = Carbon::parse($data['deduction_date']);
 
-        PayrollDeduction::create([
+        $deduction = PayrollDeduction::create([
             'employee_id' => $employee->id,
             'company_id' => $employee->workInformation?->company_id,
             'deduction_date' => $date->toDateString(),
@@ -106,6 +108,14 @@ class PayrollDeductionController extends Controller
             'created_by' => $user->id,
         ]);
 
+        app(AuditLogger::class)->log(
+            'payroll.deduction.created',
+            $deduction,
+            null,
+            $deduction->toArray(),
+            $request,
+        );
+
         return redirect()->route('payroll.deductions.index')->with('status', 'Payroll deduction recorded.');
     }
 
@@ -115,11 +125,35 @@ class PayrollDeductionController extends Controller
             abort(403, 'You do not have permission to waive payroll deductions.');
         }
 
-        if ($deduction->status === 'applied') {
-            return back()->with('status', 'Applied deductions cannot be waived.');
-        }
+        $rejectedStatus = DB::transaction(function () use ($request, $deduction): ?string {
+            $locked = PayrollDeduction::query()
+                ->lockForUpdate()
+                ->findOrFail($deduction->id);
 
-        $deduction->update(['status' => 'waived']);
+            if ($locked->status !== 'pending') {
+                return (string) $locked->status;
+            }
+
+            $locked->update(['status' => 'waived']);
+
+            app(AuditLogger::class)->log(
+                'payroll.deduction.waived',
+                $locked,
+                ['status' => 'pending'],
+                ['status' => 'waived'],
+                $request,
+            );
+
+            return null;
+        });
+
+        if ($rejectedStatus !== null) {
+            $message = $rejectedStatus === 'applied'
+                ? 'Applied deductions cannot be waived.'
+                : 'Only pending deductions can be waived.';
+
+            return back()->withErrors(['status' => $message]);
+        }
 
         return back()->with('status', 'Payroll deduction waived.');
     }

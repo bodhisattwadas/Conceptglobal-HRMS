@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class DatabaseSeeder extends Seeder
 {
@@ -13,17 +14,22 @@ class DatabaseSeeder extends Seeder
 
     public function run(): void
     {
-        User::query()->updateOrCreate(
-            ['email' => 'admin@horilla.test'],
-            [
-                'name' => 'Concept Admin',
-                'password' => Hash::make('password'),
-                'access_level' => 'super_admin',
-            ]
-        );
+        $this->call(StandardLeaveTypeSeeder::class);
 
-        ->call(StandardLeaveTypeSeeder::class);
-        ->call(PayrollDemoSeeder::class);
+        if (app()->environment(['local', 'testing'])) {
+            $password = (string) env('SEED_ADMIN_PASSWORD', '');
+            if ($password === '') {
+                $password = Str::password(20);
+            }
+
+            User::query()->updateOrCreate(
+                ['email' => 'admin@horilla.test'],
+                [
+                    'name' => 'Concept Admin',
+                    'password' => Hash::make($password),
+                    'access_level' => 'super_admin',
+                ]
+            );
+        }
     }
 }
-

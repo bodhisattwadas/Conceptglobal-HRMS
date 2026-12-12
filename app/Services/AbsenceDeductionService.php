@@ -38,7 +38,9 @@ class AbsenceDeductionService
                 ];
             }
 
-            $remaining = $this->leaveBalance->remainingLeaveDays($employee, $date->year);
+            $businessDate = $this->toBusinessDate($date);
+            $financialYear = $this->leaveBalance->financialYearForDate($businessDate);
+            $remaining = $this->leaveBalance->remainingLeaveDays($employee, $financialYear);
             $leavePart = round(min($daysNeeded, $remaining), 2);
             $debitPart = round(max(0.0, $daysNeeded - $leavePart), 2);
 
@@ -46,9 +48,9 @@ class AbsenceDeductionService
             if ($leavePart > 0) {
                 $leaveDeduction = LeaveDeduction::create([
                     'employee_id' => $employee->id,
-                    'deduction_date' => $date->toDateString(),
-                    'billing_month' => $date->format('Y-m'),
-                    'year' => $date->year,
+                    'deduction_date' => $businessDate->toDateString(),
+                    'billing_month' => $businessDate->format('Y-m'),
+                    'year' => $financialYear,
                     'source_type' => $sourceType,
                     'source_id' => $sourceId,
                     'days' => $leavePart,
@@ -65,8 +67,8 @@ class AbsenceDeductionService
                 $payrollDeduction = PayrollDeduction::create([
                     'employee_id' => $employee->id,
                     'company_id' => $employee->workInformation?->company_id,
-                    'deduction_date' => $date->toDateString(),
-                    'billing_month' => $date->format('Y-m'),
+                    'deduction_date' => $businessDate->toDateString(),
+                    'billing_month' => $businessDate->format('Y-m'),
                     'source_type' => $sourceType,
                     'source_id' => $sourceId,
                     'leave_deduction_days' => $leavePart,
@@ -95,7 +97,7 @@ class AbsenceDeductionService
     public function syncLateArrivalPenaltiesForMonth(Employee $employee, string $billingMonth): array
     {
         return DB::transaction(function () use ($employee, $billingMonth): array {
-            $monthStart = Carbon::createFromFormat('!Y-m', $billingMonth)->startOfMonth();
+            $monthStart = Carbon::createFromFormat('!Y-m', $billingMonth, $this->businessTimezone())->startOfMonth();
             $monthEnd = $monthStart->copy()->endOfMonth();
 
             $lateDays = AttendanceRecord::query()
@@ -221,5 +223,17 @@ class AbsenceDeductionService
         }
 
         return $removed;
+    }
+
+    private function toBusinessDate(CarbonInterface $date): Carbon
+    {
+        return Carbon::instance($date)->copy()->timezone($this->businessTimezone());
+    }
+
+    private function businessTimezone(): string
+    {
+        $timezone = config('app.timezone', 'Asia/Kolkata');
+
+        return is_string($timezone) && trim($timezone) !== '' ? trim($timezone) : 'Asia/Kolkata';
     }
 }

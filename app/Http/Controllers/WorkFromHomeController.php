@@ -9,8 +9,10 @@ use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\WorkFromHomeDay;
 use App\Models\WorkFromHomeStatusLog;
+use App\Services\AuditLogger;
 use App\Services\WorkFromHomeAccessService;
 use App\Services\WorkFromHomePolicyService;
+use App\Support\CsvSanitizer;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -26,6 +28,7 @@ class WorkFromHomeController extends Controller
     public function __construct(
         private readonly WorkFromHomeAccessService $access,
         private readonly WorkFromHomePolicyService $policy,
+        private readonly AuditLogger $auditLogger,
     ) {}
 
     public function requests(Request $request): View
@@ -66,7 +69,7 @@ class WorkFromHomeController extends Controller
     {
         abort_unless($this->access->canRequest($request->user()), 403);
         $employees = $this->selectableEmployees($request);
-        $currentMonth = now()->format('Y-m');
+        $currentMonth = $this->businessNow()->format('Y-m');
         $quotaSummaries = $employees->mapWithKeys(
             fn (Employee $emp): array => [$emp->id => $this->policy->quotaSummary($emp, $currentMonth)]
         )->all();
@@ -88,7 +91,7 @@ class WorkFromHomeController extends Controller
         $this->validateBusinessRules($employee, $data);
 
         $isDraft = ($data['submit_action'] ?? 'submit') === 'draft';
-        $appliedAt = now();
+        $appliedAt = $this->businessNow();
 
         if ($isDraft) {
             $draftDays = $this->policy->buildDraftDays($employee, $data['dates']);
@@ -173,7 +176,7 @@ class WorkFromHomeController extends Controller
         $this->access->authorizeView($request->user(), $leaveRequest);
 
         $user = $request->user();
-        $month = ($leaveRequest->from_date ?? now())->format('Y-m');
+        $month = ($leaveRequest->from_date ?? $this->businessNow())->format('Y-m');
 
         return view('work-from-home.show', [
             'request' => $leaveRequest,
@@ -192,7 +195,7 @@ class WorkFromHomeController extends Controller
         abort_unless(in_array($leaveRequest->status, ['draft', 'refused'], true), 409, 'Only draft or refused requests can be edited.');
 
         $employees = $this->selectableEmployees($request);
-        $currentMonth = ($leaveRequest->from_date ?? now())->format('Y-m');
+        $currentMonth = ($leaveRequest->from_date ?? $this->businessNow())->format('Y-m');
         $quotaSummaries = $employees->mapWithKeys(
             fn (Employee $emp): array => [$emp->id => $this->policy->quotaSummary($emp, $currentMonth, $leaveRequest)]
         )->all();
@@ -268,7 +271,7 @@ class WorkFromHomeController extends Controller
                 'company_id' => $locked->company_id,
             ], $locked);
 
-            $appliedAt = now();
+            $appliedAt = $this->businessNow();
             $evaluation = $this->policy->evaluateForSubmission($employee, $dates, $appliedAt, $locked);
             $from = $locked->status;
             $to = $evaluation['request_status'];
@@ -372,13 +375,27 @@ class WorkFromHomeController extends Controller
 
         $dateStr = $data['absence_date'] ?? $data['date'];
         $employee = Employee::findOrFail((int) $data['employee_id']);
-        $absenceDate = Carbon::parse($dateStr);
+        $absenceDate = Carbon::parse($dateStr, $this->businessTimezone());
 
         $result = $this->policy->recordExcessAbsence($employee, $absenceDate, $data['reason'] ?? null);
 
         if ($result['already_applied']) {
             return back()->with('status', "Excess WFH absence for {$employee->full_name} on {$absenceDate->toDateString()} was already recorded.");
         }
+
+        $this->auditLogger->log(
+            'wfh.excess_absence',
+            $employee,
+            null,
+            [
+                'date' => $absenceDate->toDateString(),
+                'leave_days' => $result['leave_days'],
+                'salary_debit_days' => $result['salary_debit_days'],
+                'salary_debit_amount' => $result['salary_debit_amount'],
+                'reason' => $data['reason'] ?? null,
+            ],
+            $request
+        );
 
         return back()->with(
             'status',
@@ -413,8 +430,8 @@ class WorkFromHomeController extends Controller
 
         return response()->streamDownload(function () use ($query): void {
             $output = fopen('php://output', 'w');
-            fputcsv($output, ['Employee', 'From', 'To', 'Dates', 'Tier', 'Days', 'Company', 'Status', 'Description']);
-            $query->orderBy('from_date')->each(fn (LeaveRequest $item) => fputcsv($output, [
+            fputcsv($output, CsvSanitizer::row(['Employee', 'From', 'To', 'Dates', 'Tier', 'Days', 'Company', 'Status', 'Description']));
+            $query->orderBy('from_date')->each(fn (LeaveRequest $item) => fputcsv($output, CsvSanitizer::row([
                 $item->employee?->full_name,
                 $item->from_date?->toDateString(),
                 $item->to_date?->toDateString(),
@@ -424,7 +441,7 @@ class WorkFromHomeController extends Controller
                 $item->company?->name,
                 $item->status,
                 $item->description,
-            ]));
+            ])));
             fclose($output);
         }, 'work-from-home-report.csv', ['Content-Type' => 'text/csv']);
     }
@@ -440,7 +457,7 @@ class WorkFromHomeController extends Controller
 
         $canRecordExcess = $this->access->canRecordExcessAbsence($user);
         $ownEmployee = $this->access->employee($user);
-        $currentMonth = now()->format('Y-m');
+        $currentMonth = $this->businessNow()->format('Y-m');
 
         return view('work-from-home.requests', [
             'requests' => $requests,
@@ -464,7 +481,7 @@ class WorkFromHomeController extends Controller
             'company_id' => ['nullable', 'integer', 'exists:companies,id'],
         ]);
 
-        return ['status' => $data['status'] ?? $defaultStatus, 'year' => (int) ($data['year'] ?? now()->year)];
+        return ['status' => $data['status'] ?? $defaultStatus, 'year' => (int) ($data['year'] ?? $this->businessNow()->year)];
     }
 
     private function filteredQuery(array $filters): Builder
@@ -632,7 +649,7 @@ class WorkFromHomeController extends Controller
                 throw ValidationException::withMessages(['status' => "Cannot change a {$locked->status} request to {$to}."]);
             }
 
-            $now = now();
+            $now = $this->businessNow();
             if ($to === 'approved') {
                 $this->policy->validateBeforeApproval($locked, $now);
             }
@@ -677,6 +694,16 @@ class WorkFromHomeController extends Controller
                 $to === 'approved' ? $request->user()?->id : null
             );
             $this->logTransition($locked, $from, $to, $reason, $request);
+
+            if (in_array($to, ['approved', 'refused', 'cancelled'], true)) {
+                $this->auditLogger->log(
+                    'wfh.'.$to,
+                    $locked,
+                    ['status' => $from],
+                    array_filter(['status' => $to, 'reason' => $reason], static fn (mixed $value): bool => $value !== null),
+                    $request
+                );
+            }
         });
 
         return back()->with('status', $message);
@@ -734,5 +761,17 @@ class WorkFromHomeController extends Controller
             'refused' => $requests->where('status', 'refused')->count(),
             'approved_days' => $requests->where('status', 'approved')->sum(fn (LeaveRequest $request) => (float) $request->duration_days),
         ];
+    }
+
+    private function businessTimezone(): string
+    {
+        $timezone = config('app.timezone', 'Asia/Kolkata');
+
+        return is_string($timezone) && trim($timezone) !== '' ? trim($timezone) : 'Asia/Kolkata';
+    }
+
+    private function businessNow(): Carbon
+    {
+        return Carbon::now($this->businessTimezone());
     }
 }
