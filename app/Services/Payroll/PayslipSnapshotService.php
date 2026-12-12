@@ -3,13 +3,17 @@
 namespace App\Services\Payroll;
 
 use App\Models\Employee;
+use App\Models\LeaveDeduction;
 use App\Models\LeaveRequest;
 use App\Models\LeaveSetting;
 use App\Models\PayrollContract;
+use App\Models\PayrollDeduction;
 use App\Models\PayrollPayslip;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 class PayslipSnapshotService
@@ -23,7 +27,7 @@ class PayslipSnapshotService
         $to = $payslip->date_to;
         $month = $from?->format('M-Y') ?? '';
 
-        $components = $this->salaryRuleComponents($employee, $from, $to);
+        $components = $this->salaryRuleComponents($employee, $from, $to, $payslip);
         $earnings = $components['earnings'];
         $deductions = $components['deductions'];
         $employer = $components['employer_contributions'];
@@ -71,18 +75,37 @@ class PayslipSnapshotService
 
     public function persist(PayrollPayslip $payslip): PayrollPayslip
     {
-        $snapshot = $this->build($payslip->loadMissing('employee.workInformation.jobPosition', 'employee.bankDetail'));
-        $payslip->forceFill([
-            'gross_earnings' => $snapshot['totals']['gross_earnings'],
-            'total_deductions' => $snapshot['totals']['total_deductions'],
-            'net_pay' => $snapshot['totals']['net_pay'],
-            'employer_contribution' => $snapshot['totals']['employer_contribution'],
-            'total_ctc' => $snapshot['totals']['total_ctc'],
-            'calculation_snapshot' => $snapshot,
-            'calculated_at' => now(),
-        ])->save();
+        return DB::transaction(function () use ($payslip): PayrollPayslip {
+            $payslip->loadMissing('employee.workInformation.jobPosition', 'employee.bankDetail');
+            $snapshot = $this->build($payslip);
 
-        return $payslip;
+            $payslip->forceFill([
+                'gross_earnings' => $snapshot['totals']['gross_earnings'],
+                'total_deductions' => $snapshot['totals']['total_deductions'],
+                'net_pay' => $snapshot['totals']['net_pay'],
+                'employer_contribution' => $snapshot['totals']['employer_contribution'],
+                'total_ctc' => $snapshot['totals']['total_ctc'],
+                'calculation_snapshot' => $snapshot,
+                'calculated_at' => now(),
+            ])->save();
+
+            $unlinkedDeductions = PayrollDeduction::query()
+                ->where('employee_id', $payslip->employee_id)
+                ->whereNull('payroll_payslip_id')
+                ->where('status', 'pending');
+
+            if ($payslip->date_from && $payslip->date_to) {
+                $unlinkedDeductions
+                    ->whereDate('deduction_date', '>=', $payslip->date_from->toDateString())
+                    ->whereDate('deduction_date', '<=', $payslip->date_to->toDateString());
+            }
+
+            $unlinkedDeductions->update([
+                'payroll_payslip_id' => $payslip->id,
+            ]);
+
+            return $payslip;
+        });
     }
 
     public function companyHeader(Employee $employee): array
@@ -163,29 +186,45 @@ class PayslipSnapshotService
         $periodEnd = $to->copy()->endOfDay();
 
         $approvedPaidLeaves = LeaveRequest::query()
+            ->notWorkFromHome()
             ->where('employee_id', $employee->id)
             ->where('status', 'approved')
             ->whereHas('leaveType', fn ($query) => $query->where('is_paid', true));
 
-        $previousUsed = (clone $approvedPaidLeaves)
+        $previousUsedRequests = (clone $approvedPaidLeaves)
             ->whereDate('from_date', '>=', $leaveYearStart->toDateString())
             ->whereDate('from_date', '<', $periodStart->toDateString())
             ->sum('duration_days');
 
-        $availed = (clone $approvedPaidLeaves)
+        $availedRequests = (clone $approvedPaidLeaves)
             ->whereDate('from_date', '>=', $periodStart->toDateString())
             ->whereDate('from_date', '<=', $periodEnd->toDateString())
             ->sum('duration_days');
 
-        $totalAvailed = (float) $previousUsed + (float) $availed;
+        $leaveDeductions = LeaveDeduction::query()
+            ->where('employee_id', $employee->id);
+
+        $previousDeducted = (clone $leaveDeductions)
+            ->whereDate('deduction_date', '>=', $leaveYearStart->toDateString())
+            ->whereDate('deduction_date', '<', $periodStart->toDateString())
+            ->sum('days');
+
+        $availedDeducted = (clone $leaveDeductions)
+            ->whereDate('deduction_date', '>=', $periodStart->toDateString())
+            ->whereDate('deduction_date', '<=', $periodEnd->toDateString())
+            ->sum('days');
+
+        $previousUsed = round((float) $previousUsedRequests + (float) $previousDeducted, 2);
+        $availed = round((float) $availedRequests + (float) $availedDeducted, 2);
+        $totalAvailed = round($previousUsed + $availed, 2);
 
         return [
             [
                 'type' => 'PL',
                 'eligible' => $entitlement,
                 'carried_forward' => $carriedForward,
-                'availed' => (float) $availed,
-                'previous_used' => (float) $previousUsed,
+                'availed' => $availed,
+                'previous_used' => $previousUsed,
                 'total_availed' => $totalAvailed,
                 'closing_balance' => max(0, round($entitlement + $carriedForward - $totalAvailed, 2)),
             ],
@@ -216,7 +255,7 @@ class PayslipSnapshotService
         ], $components);
     }
 
-    private function salaryRuleComponents(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to): array
+    private function salaryRuleComponents(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to, ?PayrollPayslip $payslip = null): array
     {
         $fallbackEarnings = [
             ['BASIC SALARY', 13750.00],
@@ -230,11 +269,16 @@ class PayslipSnapshotService
             ['PROFESSION TAX', 150.00],
         ];
 
+        $payrollDebitTotal = round((float) $this->matchingPayrollDeductions($employee, $from, $to, $payslip)->sum('amount'), 2);
+
         if (isset($employee->additional_info['payroll_earnings']) || isset($employee->additional_info['payroll_deductions'])) {
             $earnings = $this->components($employee, 'earnings', $fallbackEarnings);
             $deductions = $this->components($employee, 'deductions', $fallbackDeductions);
+            if ($payrollDebitTotal > 0) {
+                $deductions[] = ['name' => 'LEAVE EXHAUSTION / SALARY DEBIT', 'amount' => $payrollDebitTotal];
+            }
             $employer = $this->components($employee, 'employer_contributions', [
-                ["GROSS EARNING", array_sum(array_column($earnings, 'amount'))],
+                ['GROSS EARNING', array_sum(array_column($earnings, 'amount'))],
                 ["EMPLOYER'S PROVIDENT FUND", 1800.00],
                 ["EMPLOYER'S STATE INSURANCE", 0.00],
             ]);
@@ -258,6 +302,7 @@ class PayslipSnapshotService
                 $rule->percentage = $structureRule->percentage;
                 $rule->base_rule_code = $structureRule->base_rule_code;
                 $rule->sequence = $structureRule->sequence;
+
                 return $rule;
             })->filter()->values()
             : PayrollSalaryRule::query()
@@ -269,6 +314,9 @@ class PayslipSnapshotService
         if ($rules->isEmpty()) {
             $earnings = $this->components($employee, 'earnings', $fallbackEarnings);
             $deductions = $this->components($employee, 'deductions', $fallbackDeductions);
+            if ($payrollDebitTotal > 0) {
+                $deductions[] = ['name' => 'LEAVE EXHAUSTION / SALARY DEBIT', 'amount' => $payrollDebitTotal];
+            }
 
             return [
                 'earnings' => $earnings,
@@ -304,6 +352,10 @@ class PayslipSnapshotService
             };
         }
 
+        if ($payrollDebitTotal > 0) {
+            $deductions[] = ['name' => 'LEAVE EXHAUSTION / SALARY DEBIT', 'amount' => $payrollDebitTotal];
+        }
+
         array_unshift($employerContributions, ['name' => 'GROSS EARNING', 'amount' => $this->sum($earnings)]);
 
         return [
@@ -311,6 +363,38 @@ class PayslipSnapshotService
             'deductions' => $deductions,
             'employer_contributions' => $employerContributions,
         ];
+    }
+
+    private function matchingPayrollDeductions(Employee $employee, ?CarbonInterface $from, ?CarbonInterface $to, ?PayrollPayslip $payslip = null): Collection
+    {
+        return PayrollDeduction::query()
+            ->where('employee_id', $employee->id)
+            ->whereNotIn('status', ['waived', 'cancelled'])
+            ->where(function ($query) use ($payslip, $from, $to): void {
+                if ($payslip && $payslip->exists) {
+                    $query->where('payroll_payslip_id', $payslip->id)
+                        ->orWhere(function ($unlinked) use ($from, $to): void {
+                            $unlinked->whereNull('payroll_payslip_id')
+                                ->where('status', 'pending');
+
+                            if ($from && $to) {
+                                $unlinked
+                                    ->whereDate('deduction_date', '>=', $from->toDateString())
+                                    ->whereDate('deduction_date', '<=', $to->toDateString());
+                            }
+                        });
+                } else {
+                    $query->whereNull('payroll_payslip_id')
+                        ->where('status', 'pending');
+
+                    if ($from && $to) {
+                        $query
+                            ->whereDate('deduction_date', '>=', $from->toDateString())
+                            ->whereDate('deduction_date', '<=', $to->toDateString());
+                    }
+                }
+            })
+            ->get();
     }
 
     private function rollingPaidSummary(PayrollPayslip $payslip, array $currentEarnings, array $currentDeductions, ?CarbonInterface $from, ?CarbonInterface $to): array
@@ -412,6 +496,7 @@ class PayslipSnapshotService
     {
         if ($rule->calculation_type === 'percentage') {
             $base = $amountsByCode[strtoupper((string) $rule->base_rule_code)] ?? 0;
+
             return round($base * ((float) $rule->percentage / 100), 2);
         }
 
@@ -423,4 +508,3 @@ class PayslipSnapshotService
         return round(array_sum(array_column($rows, 'amount')), 2);
     }
 }
-

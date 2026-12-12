@@ -3,6 +3,8 @@
 @section('content')
     @include('leaves._nav', ['appTitle' => 'Leaves'])
 
+    @php($isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false)
+
     <div class="oh-page-title">
         <h1>Leave Request / {{ $leaveRequest->employee->full_name }} / {{ $leaveRequest->leaveType->name }}</h1>
         <div class="small text-secondary">{{ $leaveRequest->from_date->format('Y') }}</div>
@@ -10,29 +12,31 @@
     <div class="oh-actions">
         <div class="d-flex gap-2">
             <a href="{{ route('leaves.requests.create') }}" class="btn btn-oh-light">Create</a>
-            <a href="{{ route('leaves.requests') }}" class="btn btn-oh-light">Approvals</a>
+            <a href="{{ route('leaves.requests') }}" class="btn btn-oh-light">{{ $isSuperAdmin ? 'Approvals' : 'Leave Requests' }}</a>
         </div>
         <div></div>
     </div>
     <div class="px-3 py-1 bg-white border-bottom d-flex justify-content-between">
         <div class="d-flex gap-1">
-            @if($leaveRequest->status === 'to_approve')
-                <form method="post" action="{{ route('leaves.approvals.approve', $leaveRequest) }}">
+            @if($isSuperAdmin)
+                @if($leaveRequest->status === 'to_approve')
+                    <form method="post" action="{{ route('leaves.approvals.approve', $leaveRequest) }}">
+                        @csrf
+                        @method('patch')
+                        <button class="btn btn-oh btn-sm">Approve</button>
+                    </form>
+                    <form method="post" action="{{ route('leaves.approvals.refuse', $leaveRequest) }}">
+                        @csrf
+                        @method('patch')
+                        <button class="btn btn-oh-light btn-sm">Refuse</button>
+                    </form>
+                @endif
+                <form method="post" action="{{ route('leaves.approvals.draft', $leaveRequest) }}">
                     @csrf
                     @method('patch')
-                    <button class="btn btn-oh btn-sm">Approve</button>
-                </form>
-                <form method="post" action="{{ route('leaves.approvals.refuse', $leaveRequest) }}">
-                    @csrf
-                    @method('patch')
-                    <button class="btn btn-oh-light btn-sm">Refuse</button>
+                    <button class="btn btn-oh-light btn-sm">Mark as Draft</button>
                 </form>
             @endif
-            <form method="post" action="{{ route('leaves.approvals.draft', $leaveRequest) }}">
-                @csrf
-                @method('patch')
-                <button class="btn btn-oh-light btn-sm">Mark as Draft</button>
-            </form>
         </div>
         <div class="oh-statusbar">
             @foreach (['draft' => 'Draft', 'to_approve' => 'To Approve', 'approved' => 'Approved', 'refused' => 'Refused'] as $state => $label)
@@ -49,7 +53,8 @@
         <div class="oh-sheet">
             <div class="leave-balance-strip">
                 <div><span>Annual Entitlement</span><strong>{{ number_format((float) $balance['entitlement'], 2) }}</strong></div>
-                <div><span>Used Approved</span><strong>{{ number_format((float) $balance['used'], 2) }}</strong></div>
+                <div><span>Leaves Availed</span><strong>{{ number_format((float) ($balance['approved_leave_days'] ?? $balance['used']), 2) }}</strong></div>
+                <div><span>Late / WFH Deductions</span><strong>{{ number_format((float) ($balance['deducted_leave_days'] ?? 0), 2) }}</strong></div>
                 <div><span>Remaining</span><strong>{{ number_format((float) $balance['remaining'], 2) }}</strong></div>
                 <div><span>This Request</span><strong>{{ number_format((float) $leaveRequest->duration_days, 2) }}</strong></div>
             </div>
@@ -117,7 +122,7 @@
     <style>
         .content > section { padding-bottom: 0 !important; }
         .leave-alert { background: #fef3f2; border: 1px solid #fecdca; color: #b42318; padding: 10px 16px; }
-        .leave-balance-strip { display: grid; gap: 10px; grid-template-columns: repeat(4, 1fr); margin-bottom: 24px; }
+        .leave-balance-strip { display: grid; gap: 10px; grid-template-columns: repeat(5, 1fr); margin-bottom: 24px; }
         .leave-balance-strip div { background: #f8fafc; border: 1px solid #dfe3e8; padding: 12px; }
         .leave-balance-strip span { color: #667085; display: block; font-size: 12px; margin-bottom: 5px; text-transform: uppercase; }
         .leave-balance-strip strong { color: #344054; display: block; font-size: 24px; }
@@ -125,4 +130,3 @@
         @media (max-width: 900px) { .leave-balance-strip { grid-template-columns: 1fr; } }
     </style>
 @endpush
-

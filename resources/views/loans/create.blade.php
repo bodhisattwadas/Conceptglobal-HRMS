@@ -1,8 +1,8 @@
-@extends('layouts.app', ['heading' => 'Employees', 'subheading' => 'Loan Request'])
+@extends('layouts.app', ['heading' => 'Payroll', 'subheading' => 'Loans / Advance against Salary'])
 
 @section('content')
     @include('loans._nav')
-    <div class="loan-title">Request for Loan / {{ $loan?->loan_number ?? 'New' }}</div>
+    <div class="loan-title">Request for Loans / Advance against Salary / {{ $loan?->loan_number ?? 'New' }}</div>
     <form method="post" action="{{ $loan ? route('loans.update', $loan) : route('loans.store') }}" id="loan-create-form">
         @csrf
         @if($loan) @method('put') @endif
@@ -17,13 +17,16 @@
                 <div class="loan-grid">
                     <div class="loan-fields">
                         <label>Employee</label>
-                        <select name="employee_id" required>
+                        <select name="employee_id" required @if(! ($isPayrollAdmin ?? true)) disabled @endif>
                             @foreach($employees as $employee)
-                                <option value="{{ $employee->id }}" @selected((int)old('employee_id', $loan?->employee_id) === $employee->id)>{{ $employee->full_name }}</option>
+                                <option value="{{ $employee->id }}" @selected((int)old('employee_id', $loan?->employee_id ?? $employees->first()?->id) === $employee->id)>{{ $employee->full_name }}</option>
                             @endforeach
                         </select>
+                        @if(! ($isPayrollAdmin ?? true))
+                            <input type="hidden" name="employee_id" value="{{ $employees->first()?->id }}">
+                        @endif
                         <label>Department</label><span class="muted" id="employee-department">Auto from employee</span>
-                        <label>Loan Amount</label><input name="loan_amount" type="number" step="0.01" value="{{ old('loan_amount', $loan?->loan_amount ?? $loanSettings->default_loan_amount) }}" min="{{ $loanSettings->minimum_loan_amount }}" @if($loanSettings->maximum_loan_amount) max="{{ $loanSettings->maximum_loan_amount }}" @endif required>
+                        <label>Loan / Advance Amount</label><input name="loan_amount" type="number" step="0.01" value="{{ old('loan_amount', $loan?->loan_amount ?? $loanSettings->default_loan_amount) }}" min="{{ $loanSettings->minimum_loan_amount }}" @if($loanSettings->maximum_loan_amount) max="{{ $loanSettings->maximum_loan_amount }}" @endif required>
                         <label>No Of Installments</label><input name="number_of_installments" type="number" min="1" value="{{ old('number_of_installments', $loan?->number_of_installments ?? $loanSettings->default_installments) }}" required>
                         <label>Company</label>
                         <select name="company_id">
@@ -77,7 +80,7 @@
 
 @push('styles')
     <style>
-        .loan-title { color: #6e4c94; font-size: 36px; padding: 14px 16px 8px; }
+        .loan-title { color: #6e4c94; font-size: 30px; padding: 14px 16px 8px; }
         .loan-actions { background: #fff; border-bottom: 1px solid #d8dde6; display: grid; grid-template-columns: 1fr auto 1fr; padding: 0 16px 10px; }
         .loan-action-row { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; }
         .loan-action-row-bottom { margin-top: 10px; }
@@ -95,7 +98,7 @@
         .loan-sheet { background: #fff; border: 1px solid #c8ced8; margin: 0 auto; max-width: 1140px; min-height: 520px; padding: 26px 32px; }
         .loan-sheet h2 { font-size: 40px; font-weight: 400; margin-bottom: 28px; }
         .loan-grid { display: grid; gap: 36px; grid-template-columns: 1fr 1fr; }
-        .loan-fields { display: grid; grid-template-columns: 160px 1fr; row-gap: 8px; }
+        .loan-fields { display: grid; grid-template-columns: 180px 1fr; row-gap: 8px; }
         .loan-fields label { font-weight: 700; padding-top: 5px; }
         .loan-fields input, .loan-fields select { border: 1px solid #cfd4dc; height: 30px; padding: 4px 6px; }
         .loan-fields .muted { border-left: 1px solid #d9dde6; color: #6e36a2; padding-left: 8px; padding-top: 5px; }
@@ -259,5 +262,3 @@
     }
 </script>
 @endpush
-
-

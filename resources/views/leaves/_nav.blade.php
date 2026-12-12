@@ -1,12 +1,19 @@
+@php
+    $isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false;
+    $myLeavesUrl = \Illuminate\Support\Facades\Route::has('leaves.my') ? route('leaves.my') : url('/leaves/my');
+@endphp
+
 <nav class="v15-topbar">
-        <div class="v15-left">
-            @php($mitchellLeaveId = \App\Models\LeaveRequest::whereHas('employee', fn ($query) => $query->where('first_name', 'Mitchell')->where('last_name', 'Admin'))->first()?->id)
-            <a href="{{ route('leaves.requests') }}" class="v15-title"><i class="bi bi-grid-3x3-gap-fill"></i> {{ $appTitle ?? 'Leaves' }}</a>
-            <a href="{{ $mitchellLeaveId ? route('leaves.requests.show', $mitchellLeaveId) : route('leaves.requests') }}">My Time Off</a>
+    <div class="v15-left">
+        <a href="{{ $isSuperAdmin ? route('leaves.requests') : $myLeavesUrl }}" class="v15-title"><i class="bi bi-grid-3x3-gap-fill"></i> {{ $appTitle ?? 'Leaves' }}</a>
+        <a href="{{ $myLeavesUrl }}">My Leave &amp; Balance</a>
+        <a href="{{ route('leaves.requests') }}">Leave Requests</a>
+        @if($isSuperAdmin)
             <a href="{{ route('leaves.approvals') }}">Approvals</a>
             <a href="{{ route('leaves.reporting') }}">Reporting</a>
             <a href="{{ route('leaves.settings') }}">Configuration</a>
-        </div>
+        @endif
+    </div>
 </nav>
 
 @once
@@ -182,6 +189,3 @@
         </style>
     @endpush
 @endonce
-
-
-

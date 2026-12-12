@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\LeaveRequest;
 use App\Models\LeaveSetting;
 use App\Models\LeaveType;
+use App\Services\LeaveBalanceService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,6 +18,44 @@ use Illuminate\View\View;
 
 class LeaveController extends Controller
 {
+    public function __construct(private readonly LeaveBalanceService $leaveBalance) {}
+
+    public function myLeaves(Request $request): View
+    {
+        $year = (int) $request->integer('year', now()->year);
+        $user = $request->user();
+        $isSuperAdmin = $user?->isSuperAdmin() ?? false;
+
+        if (! $isSuperAdmin) {
+            $employee = $user?->employee;
+            abort_unless($employee, 403, 'No employee profile is linked to your user account.');
+            $employees = collect();
+        } else {
+            $employees = Employee::active()->orderBy('first_name')->orderBy('last_name')->get();
+            $requestedEmployeeId = $request->integer('employee_id');
+            $employee = $requestedEmployeeId > 0 ? Employee::find($requestedEmployeeId) : null;
+            $employee ??= $user?->employee ?? $employees->first();
+        }
+
+        $balanceSummary = null;
+        $history = collect();
+
+        if ($employee) {
+            $balanceSummary = $this->leaveBalance->balanceSummary($employee, $year);
+            $balanceSummary['annualEntitlement'] = $balanceSummary['entitlement'];
+            $history = $this->leaveBalance->leaveHistory($employee, $year);
+        }
+
+        return view('leaves.my', [
+            'employee' => $employee,
+            'balanceSummary' => $balanceSummary,
+            'history' => $history,
+            'year' => $year,
+            'employees' => $employees,
+            'settings' => $this->leaveSettings(),
+        ]);
+    }
+
     public function types(Request $request): View
     {
         $search = $request->string('search')->trim()->toString();
@@ -83,9 +122,18 @@ class LeaveController extends Controller
     {
         $status = $request->string('status')->toString();
         $year = (int) $request->integer('year', now()->year);
+        $user = $request->user();
+        $isSuperAdmin = $user?->isSuperAdmin() ?? false;
+        $scopedEmployee = null;
+
+        if (! $isSuperAdmin) {
+            $scopedEmployee = $user?->employee;
+            abort_unless($scopedEmployee, 403, 'No employee profile is linked to your user account.');
+        }
 
         $requests = LeaveRequest::with('employee', 'leaveType', 'company')
             ->notWorkFromHome()
+            ->when($scopedEmployee, fn ($query) => $query->where('employee_id', $scopedEmployee->id))
             ->when($status !== '', fn ($query) => $query->where('status', $status))
             ->whereYear('from_date', $year)
             ->latest()
@@ -93,11 +141,12 @@ class LeaveController extends Controller
             ->withQueryString();
 
         $requests->getCollection()->transform(function (LeaveRequest $leaveRequest) use ($year): LeaveRequest {
-            $remaining = $leaveRequest->employee
-                ? $this->employeeBalanceRow($leaveRequest->employee, $year)['remaining']
-                : 0;
+            $balance = $leaveRequest->employee
+                ? $this->employeeBalanceRow($leaveRequest->employee, $year)
+                : ['remaining' => 0, 'deducted_leave_days' => 0];
 
-            $leaveRequest->setAttribute('current_remaining_leave_days', $remaining);
+            $leaveRequest->setAttribute('current_remaining_leave_days', $balance['remaining']);
+            $leaveRequest->setAttribute('current_deducted_leave_days', $balance['deducted_leave_days'] ?? 0);
 
             return $leaveRequest;
         });
@@ -107,7 +156,7 @@ class LeaveController extends Controller
             'status' => $status,
             'year' => $year,
             'settings' => $this->leaveSettings(),
-            'summary' => $this->leaveRequestSummary($year, $status),
+            'summary' => $this->leaveRequestSummary($year, $status, $scopedEmployee),
         ]);
     }
 
@@ -120,6 +169,7 @@ class LeaveController extends Controller
     {
         $year = (int) $request->integer('year', now()->year);
         $employees = Employee::active()->orderBy('first_name')->get();
+        $employeeBalances = $employees->map(fn (Employee $employee) => $this->employeeBalanceRow($employee, $year));
         $approvedRequests = LeaveRequest::with('employee', 'leaveType')
             ->notWorkFromHome()
             ->where('status', 'approved')
@@ -129,8 +179,8 @@ class LeaveController extends Controller
         return view('leaves.reporting', [
             'year' => $year,
             'settings' => $this->leaveSettings(),
-            'summary' => $this->leaveSummary($year),
-            'employeeBalances' => $employees->map(fn (Employee $employee) => $this->employeeBalanceRow($employee, $year)),
+            'summary' => $this->leaveSummary($year, $employeeBalances),
+            'employeeBalances' => $employeeBalances,
             'monthlyUsage' => $this->monthlyUsage($approvedRequests),
             'recentApproved' => $approvedRequests->sortByDesc('approved_at')->take(15)->values(),
         ]);
@@ -138,13 +188,25 @@ class LeaveController extends Controller
 
     public function createRequest(): View
     {
-        $year = (int) request()->integer('year', now()->year);
-        $employees = Employee::active()->orderBy('first_name')->get();
+        $request = request();
+        $year = (int) $request->integer('year', now()->year);
+        $user = $request->user();
+        $isSuperAdmin = $user?->isSuperAdmin() ?? false;
+
+        if (! $isSuperAdmin) {
+            $ownEmployee = $user?->employee;
+            abort_unless($ownEmployee, 403, 'No employee profile is linked to your user account.');
+            $employees = collect([$ownEmployee]);
+            $selectedEmployeeId = $ownEmployee->id;
+        } else {
+            $employees = Employee::active()->orderBy('first_name')->get();
+            $selectedEmployeeId = (int) $request->integer('employee_id', $employees->first()?->id);
+        }
 
         return view('leaves.create-request', [
             'employees' => $employees,
             'employeeBalances' => $employees->mapWithKeys(fn (Employee $employee) => [$employee->id => $this->employeeBalanceRow($employee, $year)]),
-            'selectedEmployeeId' => (int) request()->integer('employee_id', $employees->first()?->id),
+            'selectedEmployeeId' => $selectedEmployeeId,
             'year' => $year,
             'types' => LeaveType::query()
                 ->where(fn ($query) => $query->whereNull('code')->where('name', '!=', 'Work From Home'))
@@ -157,14 +219,27 @@ class LeaveController extends Controller
 
     public function storeRequest(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        $isSuperAdmin = $user?->isSuperAdmin() ?? false;
+        $ownEmployee = null;
+
+        if (! $isSuperAdmin) {
+            $ownEmployee = $user?->employee;
+            abort_unless($ownEmployee, 403, 'No employee profile is linked to your user account.');
+        }
+
         $data = $request->validate([
-            'employee_id' => ['required', 'exists:employees,id'],
+            'employee_id' => $isSuperAdmin ? ['required', 'exists:employees,id'] : ['nullable'],
             'leave_type_id' => ['required', 'exists:leave_types,id'],
             'company_id' => ['nullable', 'exists:companies,id'],
             'from_date' => ['required', 'date'],
             'to_date' => ['required', 'date', 'after_or_equal:from_date'],
             'description' => ['nullable', 'string'],
         ]);
+
+        if (! $isSuperAdmin && $ownEmployee) {
+            $data['employee_id'] = $ownEmployee->id;
+        }
 
         $employee = Employee::findOrFail($data['employee_id']);
         $leaveType = LeaveType::findOrFail($data['leave_type_id']);
@@ -201,9 +276,16 @@ class LeaveController extends Controller
         return redirect()->route('leaves.requests.show', $requestModel)->with('status', 'Leave request created.');
     }
 
-    public function showRequest(LeaveRequest $leaveRequest): View
+    public function showRequest(Request $request, LeaveRequest $leaveRequest): View
     {
         abort_if($leaveRequest->isWorkFromHome(), 404);
+
+        $user = $request->user();
+        if (! ($user?->isSuperAdmin() ?? false)) {
+            $ownEmployee = $user?->employee;
+            abort_unless($ownEmployee && (int) $leaveRequest->employee_id === (int) $ownEmployee->id, 403);
+        }
+
         $leaveRequest->load('employee', 'leaveType', 'company', 'pendingWorks');
         $year = $leaveRequest->from_date->year;
 
@@ -217,6 +299,10 @@ class LeaveController extends Controller
     public function approve(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
         abort_if($leaveRequest->isWorkFromHome(), 404);
+        if ($request->user() && ! $request->user()->isSuperAdmin()) {
+            abort(403);
+        }
+
         $leaveRequest->load('employee', 'leaveType');
         $year = $leaveRequest->from_date->year;
         $remaining = $this->remainingLeaveDays($leaveRequest->employee, $year, $leaveRequest);
@@ -242,6 +328,10 @@ class LeaveController extends Controller
     public function refuse(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
         abort_if($leaveRequest->isWorkFromHome(), 404);
+        if ($request->user() && ! $request->user()->isSuperAdmin()) {
+            abort(403);
+        }
+
         $leaveRequest->update([
             'status' => 'refused',
             'refused_at' => now(),
@@ -252,9 +342,13 @@ class LeaveController extends Controller
         return back()->with('status', 'Leave request refused.');
     }
 
-    public function markDraft(LeaveRequest $leaveRequest): RedirectResponse
+    public function markDraft(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
         abort_if($leaveRequest->isWorkFromHome(), 404);
+        if ($request->user() && ! $request->user()->isSuperAdmin()) {
+            abort(403);
+        }
+
         $leaveRequest->update([
             'status' => 'draft',
             'approved_at' => null,
@@ -333,62 +427,45 @@ class LeaveController extends Controller
 
     private function annualEntitlement(Employee $employee): float
     {
-        $employeeEntitlement = $employee->additional_info['annual_leave_days'] ?? null;
-
-        if ($employeeEntitlement !== null && $employeeEntitlement !== '') {
-            return (float) $employeeEntitlement;
-        }
-
-        return (float) $this->leaveSettings()->annual_leave_days;
+        return $this->leaveBalance->annualEntitlement($employee);
     }
 
     private function usedLeaveDays(Employee $employee, int $year, ?LeaveRequest $excluding = null): float
     {
-        return (float) LeaveRequest::query()
-            ->notWorkFromHome()
-            ->where('employee_id', $employee->id)
-            ->where('status', 'approved')
-            ->whereYear('from_date', $year)
-            ->when($excluding, fn ($query) => $query->whereKeyNot($excluding->id))
-            ->whereHas('leaveType', fn ($query) => $query->where('is_paid', true))
-            ->sum('duration_days');
+        return $this->leaveBalance->usedLeaveDays($employee, $year, $excluding);
     }
 
     private function remainingLeaveDays(Employee $employee, int $year, ?LeaveRequest $excluding = null): float
     {
-        return max(0, round($this->annualEntitlement($employee) - $this->usedLeaveDays($employee, $year, $excluding), 2));
+        return $this->leaveBalance->remainingLeaveDays($employee, $year, $excluding);
     }
 
     private function employeeBalanceRow(Employee $employee, int $year, ?LeaveRequest $excluding = null): array
     {
-        $used = $this->usedLeaveDays($employee, $year, $excluding);
-        $entitlement = $this->annualEntitlement($employee);
-
-        return [
-            'employee' => $employee,
-            'year' => $year,
-            'entitlement' => $entitlement,
-            'used' => $used,
-            'remaining' => max(0, round($entitlement - $used, 2)),
-        ];
+        return $this->leaveBalance->balanceSummary($employee, $year, $excluding);
     }
 
-    private function leaveRequestSummary(int $year, string $status = ''): array
+    private function leaveRequestSummary(int $year, string $status = '', ?Employee $scopedEmployee = null): array
     {
         $requests = LeaveRequest::with('employee', 'leaveType')
             ->notWorkFromHome()
+            ->when($scopedEmployee, fn ($query) => $query->where('employee_id', $scopedEmployee->id))
             ->when($status !== '', fn ($query) => $query->where('status', $status))
             ->whereYear('from_date', $year)
             ->get();
 
-        $employees = $requests
-            ->pluck('employee')
-            ->filter()
-            ->unique('id')
-            ->values();
+        if ($scopedEmployee) {
+            $employees = collect([$scopedEmployee]);
+        } else {
+            $employees = $requests
+                ->pluck('employee')
+                ->filter()
+                ->unique('id')
+                ->values();
 
-        if ($employees->isEmpty()) {
-            $employees = Employee::active()->get();
+            if ($employees->isEmpty()) {
+                $employees = Employee::active()->get();
+            }
         }
 
         $balances = $employees->map(fn (Employee $employee) => $this->employeeBalanceRow($employee, $year));
@@ -396,31 +473,38 @@ class LeaveController extends Controller
         return [
             'year' => $year,
             'allowance_label' => $employees->count() === 1 ? 'Allowance' : 'Total Allowance',
-            'allowance_days' => $balances->sum(fn (array $balance) => (float) $balance['entitlement']),
-            'remaining_days' => $balances->sum(fn (array $balance) => (float) $balance['remaining']),
+            'allowance_days' => round((float) $balances->sum(fn (array $balance) => (float) $balance['entitlement']), 2),
+            'deducted_days' => round((float) $balances->sum(fn (array $balance) => (float) ($balance['deducted_leave_days'] ?? 0)), 2),
+            'used_days' => round((float) $balances->sum(fn (array $balance) => (float) $balance['used']), 2),
+            'remaining_days' => round((float) $balances->sum(fn (array $balance) => (float) $balance['remaining']), 2),
             'requested' => $requests->count(),
             'to_approve' => $requests->where('status', 'to_approve')->count(),
             'approved' => $requests->where('status', 'approved')->count(),
             'refused' => $requests->where('status', 'refused')->count(),
-            'approved_days' => $requests
+            'approved_days' => round((float) $requests
                 ->filter(fn (LeaveRequest $request) => $request->status === 'approved' && $request->leaveType?->is_paid)
-                ->sum(fn (LeaveRequest $request) => (float) $request->duration_days),
+                ->sum(fn (LeaveRequest $request) => (float) $request->duration_days), 2),
         ];
     }
-    private function leaveSummary(int $year): array
+
+    private function leaveSummary(int $year, ?Collection $employeeBalances = null): array
     {
         $requests = LeaveRequest::with('leaveType')->notWorkFromHome()->whereYear('from_date', $year)->get();
+        $balances = $employeeBalances ?? Employee::active()->get()->map(fn (Employee $employee) => $this->employeeBalanceRow($employee, $year));
 
         return [
             'year' => $year,
-            'allowance_days' => Employee::active()->get()->sum(fn (Employee $employee) => $this->annualEntitlement($employee)),
+            'allowance_days' => round((float) $balances->sum(fn (array $balance) => (float) $balance['entitlement']), 2),
+            'deducted_days' => round((float) $balances->sum(fn (array $balance) => (float) ($balance['deducted_leave_days'] ?? 0)), 2),
+            'used_days' => round((float) $balances->sum(fn (array $balance) => (float) $balance['used']), 2),
+            'remaining_days' => round((float) $balances->sum(fn (array $balance) => (float) $balance['remaining']), 2),
             'requested' => $requests->count(),
             'to_approve' => $requests->where('status', 'to_approve')->count(),
             'approved' => $requests->where('status', 'approved')->count(),
             'refused' => $requests->where('status', 'refused')->count(),
-            'approved_days' => $requests
+            'approved_days' => round((float) $requests
                 ->filter(fn (LeaveRequest $request) => $request->status === 'approved' && $request->leaveType?->is_paid)
-                ->sum(fn (LeaveRequest $request) => (float) $request->duration_days),
+                ->sum(fn (LeaveRequest $request) => (float) $request->duration_days), 2),
         ];
     }
 
@@ -442,4 +526,3 @@ class LeaveController extends Controller
         return auth()->user()?->name ?? 'Horilla Admin';
     }
 }
-

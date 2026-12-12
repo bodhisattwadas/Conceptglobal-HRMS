@@ -1,15 +1,21 @@
-@extends('layouts.app', ['heading' => 'Employees', 'subheading' => 'Loan Request'])
+@extends('layouts.app', ['heading' => 'Payroll', 'subheading' => 'Loans / Advance against Salary'])
 
 @section('content')
     @include('loans._nav')
-    <div class="loan-title">Request for Loan / {{ $loan->loan_number }}</div>
+    @php
+        $canMutateLoan = ($canManageLoans ?? false) || (auth()->user()?->employee && (int) $loan->employee_id === (int) auth()->user()->employee->id);
+        $hasPaidInstallments = $loan->installments->contains(fn ($installment) => (float) $installment->paid_amount > 0);
+    @endphp
+    <div class="loan-title">Request for Loans / Advance against Salary / {{ $loan->loan_number }}</div>
     <div class="loan-actions">
         <div>
-            @if(! $loan->installments->contains(fn ($installment) => (float) $installment->paid_amount > 0))
+            @if($canMutateLoan && $loan->status === 'draft' && ! $hasPaidInstallments)
                 <a href="{{ route('loans.edit', $loan) }}" class="odoo-secondary action-edit">Edit</a>
             @endif
             <a href="{{ route('loans.create') }}" class="odoo-secondary">Create</a>
-            <a href="{{ route('loans.repayments.index') }}" class="odoo-secondary">Repayments</a>
+            @if($canManageLoans ?? false)
+                <a href="{{ route('loans.repayments.index') }}" class="odoo-secondary">Repayments</a>
+            @endif
             <a href="{{ route('loans.report.pdf', $loan) }}" class="odoo-secondary action-pdf"><i class="bi bi-file-earmark-pdf"></i> Download Report</a>
         </div>
         <div class="text-end">{{ $loan->id }} / {{ \App\Models\EmployeeLoan::count() }}</div>
@@ -17,13 +23,16 @@
 
     <div class="loan-toolbar">
         <div class="d-flex gap-1">
-            @if(! $loan->installments->contains(fn ($installment) => (float) $installment->paid_amount > 0))
+            @if($canMutateLoan && $loan->status === 'draft' && ! $hasPaidInstallments)
                 <form method="post" action="{{ route('loans.compute-installments', $loan) }}">@csrf <button class="odoo-primary action-compute">Compute Installment</button></form>
             @endif
-            @if($loan->status === 'draft')
+            @if($canMutateLoan && $loan->status === 'draft')
                 <form method="post" action="{{ route('loans.submit', $loan) }}">@csrf <button class="odoo-primary action-submit">Submit</button></form>
+            @endif
+            @if(($canMutateLoan && in_array($loan->status, ['draft', 'submitted'], true)) || (($canManageLoans ?? false) && $loan->status === 'approved'))
                 <form method="post" action="{{ route('loans.cancel', $loan) }}">@csrf <button class="odoo-secondary">Cancel</button></form>
-            @elseif($loan->status === 'submitted')
+            @endif
+            @if($loan->status === 'submitted' && ($canManageLoans ?? false))
                 <form method="post" action="{{ route('loans.approve', $loan) }}" class="d-flex gap-1">
                     @csrf
                     <input name="treasury_account" value="{{ $loanSettings->treasury_account ?: 'Treasury Account' }}" hidden>
@@ -48,7 +57,7 @@
                 <div class="loan-fields readonly">
                     <label>Employee</label><span>{{ $loan->employee?->full_name }}</span>
                     <label>Department</label><span>{{ $loan->department?->name }}</span>
-                    <label>Loan Amount</label><span>Rs. {{ number_format((float) $loan->loan_amount, 2) }}</span>
+                    <label>Loan / Advance Amount</label><span>Rs. {{ number_format((float) $loan->loan_amount, 2) }}</span>
                     @if($loan->status !== 'draft')
                         <label>Treasury Account</label><span>{{ $loan->treasury_account }}</span>
                     @endif
@@ -90,7 +99,7 @@
                             <td class="amount">Rs. {{ number_format((float)$ins->remaining_amount, 2) }}</td>
                             <td><span class="loan-status-badge {{ $ins->status }}">{{ ucfirst($ins->status) }}</span></td>
                             <td>
-                                @if(in_array($loan->status, ['approved', 'paid'], true) && $ins->status !== 'paid')
+                                @if(($canManageLoans ?? false) && in_array($loan->status, ['approved', 'paid'], true) && $ins->status !== 'paid')
                                     <form method="post" action="{{ route('loans.installments.repayments.store', $ins) }}" class="repayment-form">
                                         @csrf
                                         <input type="number" name="amount" step="0.01" min="0.01" max="{{ number_format((float) $ins->remaining_amount, 2, '.', '') }}" value="{{ number_format((float) $ins->remaining_amount, 2, '.', '') }}" aria-label="Repayment amount">
@@ -106,6 +115,8 @@
                                     </form>
                                 @elseif($ins->status === 'paid')
                                     <span class="muted">Paid {{ $ins->paid_date?->format('d/m/Y') }}</span>
+                                @elseif(in_array($loan->status, ['approved', 'paid'], true))
+                                    <span class="muted">Scheduled</span>
                                 @else
                                     <span class="muted">Approve loan to repay</span>
                                 @endif
@@ -153,7 +164,7 @@
 
 @push('styles')
     <style>
-        .loan-title { color: #6e4c94; font-size: 36px; padding: 14px 16px 8px; }
+        .loan-title { color: #6e4c94; font-size: 30px; padding: 14px 16px 8px; }
         .loan-actions { align-items: center; background: #fff; border-bottom: 1px solid #d8dde6; display: grid; grid-template-columns: 1fr auto 1fr; padding: 0 16px 10px; }
         .loan-toolbar { align-items: center; background: #fff; border-bottom: 1px solid #d8dde6; display: flex; justify-content: space-between; padding: 6px 16px; }
         .loan-alert { background: #fef3f2; border: 1px solid #fecdca; color: #b42318; margin: 10px 16px; padding: 10px 12px; }
@@ -168,7 +179,7 @@
         .loan-sheet { background: #fff; border: 1px solid #c8ced8; margin: 0 auto; max-width: 1220px; min-height: 520px; padding: 26px 32px; }
         .loan-sheet h2 { font-size: 48px; font-weight: 700; margin-bottom: 28px; }
         .loan-grid { display: grid; gap: 36px; grid-template-columns: 1fr 1fr; }
-        .loan-fields { display: grid; grid-template-columns: 160px 1fr; row-gap: 8px; }
+        .loan-fields { display: grid; grid-template-columns: 180px 1fr; row-gap: 8px; }
         .loan-fields label { font-weight: 700; padding-top: 5px; }
         .loan-fields.readonly span { border-left: 1px solid #d9dde6; color: #4f2f86; min-height: 24px; padding-left: 8px; padding-top: 5px; }
         .loan-tab { border: 1px solid #d8dde6; border-bottom: 0; color: #6e36a2; display: inline-block; margin-top: 24px; padding: 8px 12px; }
@@ -199,4 +210,3 @@
         }
     </style>
 @endpush
-

@@ -1,8 +1,8 @@
-@extends('layouts.app', ['heading' => 'Employees', 'subheading' => 'Loan Configuration'])
+@extends('layouts.app', ['heading' => 'Payroll', 'subheading' => 'Loans / Advance against Salary — Configuration'])
 
 @section('content')
     @include('loans._nav')
-    <div class="loan-title">Loan Configuration</div>
+    <div class="loan-title">Loans / Advance against Salary — Configuration</div>
 
     <section class="loan-sheet">
         <form method="post" action="{{ route('loans.configuration.update') }}">
@@ -15,9 +15,9 @@
                             <option value="{{ $currency }}" @selected(old('default_currency_code', $settings->default_currency_code) === $currency)>{{ $currency }}</option>
                         @endforeach
                     </select>
-                    <label>Default Loan Amount</label><input type="number" step="0.01" min="1" name="default_loan_amount" value="{{ old('default_loan_amount', $settings->default_loan_amount) }}">
-                    <label>Minimum Loan Amount</label><input type="number" step="0.01" min="1" name="minimum_loan_amount" value="{{ old('minimum_loan_amount', $settings->minimum_loan_amount) }}">
-                    <label>Maximum Loan Amount</label><input type="number" step="0.01" min="1" name="maximum_loan_amount" value="{{ old('maximum_loan_amount', $settings->maximum_loan_amount) }}">
+                    <label>Default Loan / Advance Amount</label><input type="number" step="0.01" min="1" name="default_loan_amount" value="{{ old('default_loan_amount', $settings->default_loan_amount) }}">
+                    <label>Minimum Loan / Advance Amount</label><input type="number" step="0.01" min="1" name="minimum_loan_amount" value="{{ old('minimum_loan_amount', $settings->minimum_loan_amount) }}">
+                    <label>Maximum Loan / Advance Amount</label><input type="number" step="0.01" min="1" name="maximum_loan_amount" value="{{ old('maximum_loan_amount', $settings->maximum_loan_amount) }}">
                     <label>Default Installments</label><input type="number" min="1" name="default_installments" value="{{ old('default_installments', $settings->default_installments) }}">
                 </div>
                 <div class="loan-fields">
@@ -40,7 +40,7 @@
 
             <div class="loan-action-row">
                 <button class="odoo-primary">Save Configuration</button>
-                <a href="{{ route('loans.index') }}" class="odoo-secondary">Back to Loans</a>
+                <a href="{{ route('loans.index') }}" class="odoo-secondary">Back to Loans / Advance against Salary</a>
             </div>
         </form>
     </section>

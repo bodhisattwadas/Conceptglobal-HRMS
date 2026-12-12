@@ -3,11 +3,11 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\Builder;
 
 #[Fillable([
     'employee_id',
@@ -20,6 +20,10 @@ use Illuminate\Database\Eloquent\Builder;
     'remaining_legal_leaves',
     'description',
     'status',
+    'wfh_tier',
+    'requested_dates',
+    'intimated_to_employee_id',
+    'intimated_at',
     'requested_at',
     'approved_at',
     'approved_by',
@@ -40,6 +44,8 @@ class LeaveRequest extends Model
             'duration_days' => 'decimal:2',
             'duration_hours' => 'decimal:2',
             'remaining_legal_leaves' => 'decimal:2',
+            'requested_dates' => 'array',
+            'intimated_at' => 'datetime',
             'requested_at' => 'datetime',
             'approved_at' => 'datetime',
             'refused_at' => 'datetime',
@@ -69,6 +75,16 @@ class LeaveRequest extends Model
     public function workFromHomeStatusLogs(): HasMany
     {
         return $this->hasMany(WorkFromHomeStatusLog::class);
+    }
+
+    public function wfhDays(): HasMany
+    {
+        return $this->hasMany(WorkFromHomeDay::class);
+    }
+
+    public function intimatedTo(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class, 'intimated_to_employee_id');
     }
 
     public function scopeWorkFromHome(Builder $query): Builder

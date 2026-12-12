@@ -3,14 +3,28 @@
 @section('content')
     @include('work-from-home._nav')
 
-    @php($selectedEmployeeId = (int) old('employee_id', $selectedEmployeeId ?: $employees->first()?->id))
+    @php
+        $selectedEmployeeId = (int) old('employee_id', $selectedEmployeeId ?: $employees->first()?->id);
+        $initialSpecificDates = collect(old('specific_dates', []))
+            ->filter(fn ($d) => is_string($d) && trim($d) !== '')
+            ->values()
+            ->all();
+        $initialQuota = $quotaSummaries[$selectedEmployeeId] ?? [
+            'month' => $currentMonth ?? now()->format('Y-m'),
+            'intimation_used' => 0,
+            'approval_used' => 0,
+            'used_total' => 0,
+            'monthly_limit' => 4,
+        ];
+    @endphp
 
-    <div class="oh-page-title"><h1>Work From Home / New</h1></div>
+    <div class="oh-page-title"><h1>Work From Home / Apply for WFH</h1></div>
     <form method="post" action="{{ route('work-from-home.requests.store') }}">
         @csrf
         <div class="oh-actions">
             <div class="d-flex gap-2">
-                <button class="btn btn-oh">Save</button>
+                <button type="submit" name="submit_action" value="submit" class="btn btn-oh">Submit</button>
+                <button type="submit" name="submit_action" value="draft" class="btn btn-oh-light">Save as Draft</button>
                 <a href="{{ route('work-from-home.requests') }}" class="btn btn-oh-light">Discard</a>
             </div>
             <div class="wfh-date-range-total" data-date-range-total>Total Days: <strong>0.00</strong></div>
@@ -18,13 +32,28 @@
         </div>
         <div class="oh-pattern">
             <div class="oh-sheet">
-                <div class="wfh-help-band">
-                    Work from home requests follow the same approval status flow as leave requests and do not consume paid leave balance.
+                <div class="wfh-quota-band" data-quota-band>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="fw-bold text-purple">
+                            Monthly WFH Quota ({{ $initialQuota['month'] }})
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <span class="wfh-quota-pill" data-quota-intimation>Intimation: {{ $initialQuota['intimation_used'] }}/2</span>
+                            <span class="wfh-quota-pill" data-quota-approval>Prior Approval: {{ $initialQuota['approval_used'] }}/2</span>
+                            <span class="wfh-quota-pill wfh-quota-pill-total" data-quota-total>Total: {{ $initialQuota['used_total'] }}/4</span>
+                        </div>
+                    </div>
+                    <div class="small text-secondary mt-2">
+                        Up to <strong>2 WFH days/month</strong> are accepted with intimation to your Sr. Manager.
+                        Days <strong>3–4 in a month</strong> require <strong>prior Sr. Manager approval</strong> requested at least <strong>2 days before</strong> the WFH date.
+                        More than <strong>4 WFH days/month</strong> are not entertained or approved.
+                    </div>
                 </div>
+
                 <div class="row g-3">
                     <div class="col-md-6">
                         <label class="form-label fw-bold">Employee</label>
-                        <select name="employee_id" class="form-select" required>
+                        <select name="employee_id" class="form-select" required data-employee-select>
                             @foreach ($employees as $employee)
                                 <option value="{{ $employee->id }}" @selected($selectedEmployeeId === $employee->id)>{{ $employee->full_name }}</option>
                             @endforeach
@@ -39,13 +68,34 @@
                             @endforeach
                         </select>
                     </div>
+
+                    <div class="col-12">
+                        <label class="form-label fw-bold">Apply for Specific Dates</label>
+                        <div class="d-flex flex-wrap gap-2 align-items-center">
+                            <input type="date" class="form-control w-auto" data-specific-date-picker>
+                            <button type="button" class="btn btn-oh-light" data-add-specific-date>
+                                <i class="bi bi-plus-lg"></i> Add Date
+                            </button>
+                            <span class="small text-secondary">Add one or more specific WFH dates, or use the date range fallback below.</span>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2 mt-2" data-specific-dates-list>
+                            @foreach ($initialSpecificDates as $dateItem)
+                                <span class="wfh-date-chip" data-date-chip="{{ $dateItem }}">
+                                    <span>{{ $dateItem }}</span>
+                                    <button type="button" class="btn-close btn-close-sm" aria-label="Remove {{ $dateItem }}" data-remove-date="{{ $dateItem }}"></button>
+                                    <input type="hidden" name="specific_dates[]" value="{{ $dateItem }}">
+                                </span>
+                            @endforeach
+                        </div>
+                    </div>
+
                     <div class="col-md-6">
-                        <label class="form-label fw-bold">From Date</label>
-                        <input name="from_date" type="date" class="form-control" value="{{ old('from_date') }}" required data-from-date>
+                        <label class="form-label fw-bold">From Date <span class="text-secondary fw-normal small">(Range Fallback)</span></label>
+                        <input name="from_date" type="date" class="form-control" value="{{ old('from_date') }}" data-from-date>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label fw-bold">To Date</label>
-                        <input name="to_date" type="date" class="form-control" value="{{ old('to_date') }}" required data-to-date>
+                        <label class="form-label fw-bold">To Date <span class="text-secondary fw-normal small">(Range Fallback)</span></label>
+                        <input name="to_date" type="date" class="form-control" value="{{ old('to_date') }}" data-to-date>
                     </div>
                     <div class="col-12">
                         <label class="form-label fw-bold">Reason / Work Plan</label>
@@ -60,17 +110,82 @@
 @push('styles')
     <style>
         .content > section { padding-bottom: 0 !important; }
-        .wfh-help-band { background: #f8fafc; border: 1px solid #dfe3e8; color: #475467; margin-bottom: 18px; padding: 10px 12px; }
+        .wfh-quota-band { background: #f8f5fc; border: 1px solid #dfd3f2; margin-bottom: 18px; padding: 12px 14px; }
+        .wfh-quota-pill { background: #fff; border: 1px solid #d0d5dd; border-radius: 3px; color: #344054; font-size: 12px; font-weight: 700; padding: 3px 8px; }
+        .wfh-quota-pill-total { background: #7e57a3; border-color: #7e57a3; color: #fff; }
         .wfh-date-range-total { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; font-weight: 800; padding: 5px 9px; }
+        .wfh-date-chip { align-items: center; background: #ede9fe; border: 1px solid #c4b5fd; border-radius: 4px; color: #4c1d95; display: inline-flex; font-size: 13px; font-weight: 600; gap: 6px; padding: 4px 8px; }
     </style>
 @endpush
 
 @push('scripts')
     <script>
         document.addEventListener('DOMContentLoaded', function () {
+            const quotaMap = @json($quotaSummaries);
+            const employeeSelect = document.querySelector('[data-employee-select]');
+            const quotaIntimation = document.querySelector('[data-quota-intimation]');
+            const quotaApproval = document.querySelector('[data-quota-approval]');
+            const quotaTotal = document.querySelector('[data-quota-total]');
+
+            const picker = document.querySelector('[data-specific-date-picker]');
+            const addBtn = document.querySelector('[data-add-specific-date]');
+            const listEl = document.querySelector('[data-specific-dates-list]');
             const fromDate = document.querySelector('[data-from-date]');
             const toDate = document.querySelector('[data-to-date]');
             const totalValue = document.querySelector('[data-date-range-total] strong');
+
+            function selectedSpecificDates() {
+                return Array.from(listEl?.querySelectorAll('input[name="specific_dates[]"]') ?? [])
+                    .map((input) => input.value)
+                    .filter(Boolean);
+            }
+
+            function renderSpecificDates(dates) {
+                if (!listEl) return;
+                const uniqueSorted = Array.from(new Set(dates)).sort();
+                listEl.innerHTML = '';
+                uniqueSorted.forEach((dateStr) => {
+                    const chip = document.createElement('span');
+                    chip.className = 'wfh-date-chip';
+                    chip.setAttribute('data-date-chip', dateStr);
+
+                    const text = document.createElement('span');
+                    text.textContent = dateStr;
+
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'btn-close btn-close-sm';
+                    btn.setAttribute('aria-label', 'Remove ' + dateStr);
+                    btn.addEventListener('click', () => {
+                        renderSpecificDates(selectedSpecificDates().filter((d) => d !== dateStr));
+                    });
+
+                    const hidden = document.createElement('input');
+                    hidden.type = 'hidden';
+                    hidden.name = 'specific_dates[]';
+                    hidden.value = dateStr;
+
+                    chip.appendChild(text);
+                    chip.appendChild(btn);
+                    chip.appendChild(hidden);
+                    listEl.appendChild(chip);
+                });
+                updateTotal();
+            }
+
+            listEl?.querySelectorAll('[data-remove-date]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const target = btn.getAttribute('data-remove-date');
+                    renderSpecificDates(selectedSpecificDates().filter((d) => d !== target));
+                });
+            });
+
+            addBtn?.addEventListener('click', () => {
+                const value = picker?.value?.trim();
+                if (!value) return;
+                renderSpecificDates([...selectedSpecificDates(), value]);
+                picker.value = '';
+            });
 
             function parseLocalDate(value) {
                 if (!value) return null;
@@ -78,7 +193,12 @@
                 return parts.length === 3 && !parts.some(Number.isNaN) ? new Date(parts[0], parts[1] - 1, parts[2]) : null;
             }
 
-            function updateDateRangeTotal() {
+            function updateTotal() {
+                const specific = selectedSpecificDates();
+                if (specific.length > 0) {
+                    totalValue.textContent = specific.length.toFixed(2);
+                    return;
+                }
                 const start = parseLocalDate(fromDate?.value);
                 const end = parseLocalDate(toDate?.value);
                 if (!start || !end || end < start) {
@@ -88,9 +208,19 @@
                 totalValue.textContent = (Math.round((end - start) / 86400000) + 1).toFixed(2);
             }
 
-            fromDate?.addEventListener('change', updateDateRangeTotal);
-            toDate?.addEventListener('change', updateDateRangeTotal);
-            updateDateRangeTotal();
+            function updateQuotaDisplay() {
+                const empId = employeeSelect?.value;
+                const quota = empId ? quotaMap[empId] : null;
+                if (!quota) return;
+                if (quotaIntimation) quotaIntimation.textContent = 'Intimation: ' + quota.intimation_used + '/2';
+                if (quotaApproval) quotaApproval.textContent = 'Prior Approval: ' + quota.approval_used + '/2';
+                if (quotaTotal) quotaTotal.textContent = 'Total: ' + quota.used_total + '/4';
+            }
+
+            employeeSelect?.addEventListener('change', updateQuotaDisplay);
+            fromDate?.addEventListener('change', updateTotal);
+            toDate?.addEventListener('change', updateTotal);
+            updateTotal();
         });
     </script>
 @endpush

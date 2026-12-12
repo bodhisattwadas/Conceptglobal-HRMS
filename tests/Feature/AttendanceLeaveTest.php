@@ -4,10 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\Company;
 use App\Models\Employee;
+use App\Models\EmployeeWorkInformation;
 use App\Models\LeaveRequest;
 use App\Models\LeaveSetting;
 use App\Models\LeaveType;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -15,11 +17,34 @@ class AttendanceLeaveTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_attendance_routes_are_hidden(): void
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_attendance_routes_enforce_authentication_and_admin_authorization(): void
     {
         $this->get('/attendances/check')->assertNotFound();
         $this->post('/attendances/toggle')->assertNotFound();
-        $this->get('/attendance/reporting')->assertNotFound();
+        $this->get(route('attendance.reporting'))->assertRedirect(route('login'));
+
+        $employeeUser = User::factory()->create(['access_level' => 'employee']);
+        Employee::create([
+            'user_id' => $employeeUser->id,
+            'first_name' => 'Att',
+            'last_name' => 'Employee',
+            'email' => 'att-emp@example.test',
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($employeeUser);
+        $this->get(route('attendance.check'))->assertOk();
+        $this->get(route('attendance.records'))->assertOk();
+        $this->get(route('attendance.reporting'))->assertForbidden();
+
+        $admin = User::factory()->create(['access_level' => 'super_admin']);
+        $this->actingAs($admin)->get(route('attendance.reporting'))->assertOk();
     }
 
     public function test_leave_can_be_approved(): void
@@ -169,16 +194,28 @@ class AttendanceLeaveTest extends TestCase
 
     public function test_work_from_home_request_uses_leave_approval_flow_without_consuming_leave_balance(): void
     {
+        Carbon::setTestNow(Carbon::create(2026, 8, 1, 9, 0, 0));
         $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
 
         LeaveSetting::create([
             'annual_leave_days' => 12,
             'approval_required' => true,
         ]);
+        $srManager = Employee::create([
+            'first_name' => 'Senior',
+            'last_name' => 'Manager',
+            'email' => 'sr-manager-legacy@example.test',
+            'is_active' => true,
+        ]);
         $employee = Employee::create([
             'first_name' => 'Remote',
             'last_name' => 'Worker',
             'email' => 'remote-worker@example.test',
+            'is_active' => true,
+        ]);
+        EmployeeWorkInformation::create([
+            'employee_id' => $employee->id,
+            'reporting_manager_id' => $srManager->id,
             'is_active' => true,
         ]);
         $leaveType = LeaveType::create(['name' => 'Paid Leave', 'is_paid' => true]);
@@ -263,4 +300,3 @@ class AttendanceLeaveTest extends TestCase
             ->assertDontSee('Regular leave');
     }
 }
-

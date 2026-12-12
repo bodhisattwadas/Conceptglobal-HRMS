@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Employee;
 use App\Models\PayrollContract;
 use App\Models\PayrollContributionRegister;
+use App\Models\PayrollDeduction;
 use App\Models\PayrollPayslip;
 use App\Models\PayrollPayslipBatch;
 use App\Models\PayrollSalaryRule;
@@ -15,6 +16,7 @@ use App\Services\Payroll\PayslipSnapshotService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -128,6 +130,7 @@ class PayrollController extends Controller
     public function storeRule(Request $request): RedirectResponse
     {
         PayrollSalaryRule::create($this->validateRule($request));
+
         return redirect()->route('payroll.rules.index')->with('status', 'Salary rule created.');
     }
 
@@ -142,6 +145,7 @@ class PayrollController extends Controller
     public function updateRule(Request $request, PayrollSalaryRule $rule): RedirectResponse
     {
         $rule->update($this->validateRule($request, $rule));
+
         return redirect()->route('payroll.rules.show', $rule)->with('status', 'Salary rule updated.');
     }
 
@@ -210,8 +214,18 @@ class PayrollController extends Controller
             return back()->with('status', 'Compute payslips before approval.');
         }
 
-        $batch->payslips()->update(['status' => 'approved']);
-        $batch->update(['state' => 'approved']);
+        DB::transaction(function () use ($batch): void {
+            $batch->payslips()->update(['status' => 'approved']);
+            $batch->update(['state' => 'approved']);
+
+            $payslipIds = $batch->payslips()->pluck('id');
+            if ($payslipIds->isNotEmpty()) {
+                PayrollDeduction::query()
+                    ->whereIn('payroll_payslip_id', $payslipIds)
+                    ->where('status', 'pending')
+                    ->update(['status' => 'applied']);
+            }
+        });
 
         return back()->with('status', 'All payslips approved.');
     }
@@ -371,5 +385,3 @@ class PayrollController extends Controller
         ]);
     }
 }
-
-

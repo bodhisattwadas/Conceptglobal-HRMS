@@ -1,10 +1,10 @@
-@extends('layouts.app', ['heading' => 'Employees', 'subheading' => 'Loan Repayments'])
+@extends('layouts.app', ['heading' => 'Payroll', 'subheading' => 'Loans / Advance against Salary — Repayments'])
 
 @section('content')
     @include('loans._nav')
-    <div class="loan-title">Loan Repayments</div>
+    <div class="loan-title">Loans / Advance against Salary — Repayments</div>
     <div class="loan-actions">
-        <a href="{{ route('loans.index') }}" class="odoo-secondary">Loans</a>
+        <a href="{{ route('loans.index') }}" class="odoo-secondary">Loans / Advance against Salary</a>
         <div class="loan-statebar">
             <a href="{{ route('loans.repayments.index') }}" class="{{ $status === '' ? 'active' : '' }}">All</a>
             <a href="{{ route('loans.repayments.index', ['status' => 'pending']) }}" class="{{ $status === 'pending' ? 'active' : '' }}">Pending</a>
@@ -21,7 +21,7 @@
         <thead>
             <tr>
                 <th>Due Date</th>
-                <th>Loan</th>
+                <th>Loan / Advance</th>
                 <th>Employee</th>
                 <th class="amount">Installment</th>
                 <th class="amount">Paid</th>
@@ -95,4 +95,3 @@
     }
 </style>
 @endpush
-

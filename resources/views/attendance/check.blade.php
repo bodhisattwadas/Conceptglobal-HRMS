@@ -16,14 +16,45 @@
             <div class="check-body">
                 <h1>{{ $employee->full_name }}</h1>
                 <h2>Want to {{ $isCheckedIn ? 'check out' : 'check in' }}?</h2>
+
+                <div class="mb-3 d-flex flex-wrap justify-content-center gap-2">
+                    @if ($isWfhToday || ($record && $record->work_mode === 'wfh'))
+                        <span class="badge text-bg-info">Work From Home (Late Exempt)</span>
+                    @elseif ($record && $record->is_late)
+                        <span class="badge text-bg-danger">Late Arrival (+{{ $record->late_minutes }} min past 10:30 AM)</span>
+                    @elseif ($record && $record->check_in_at)
+                        <span class="badge text-bg-success">
+                            On Time ({{ $record->check_in_at->copy()->timezone($timezone)->format('H:i') }})
+                        </span>
+                    @else
+                        <span class="badge text-bg-secondary">Office Cutoff: 10:30 AM ({{ $timezone }})</span>
+                    @endif
+                </div>
+
                 <div class="work-hours">Today's work hours: {{ $worked }}</div>
+
                 <form method="post" action="{{ route('attendance.toggle') }}">
                     @csrf
                     <button class="check-button {{ $isCheckedIn ? 'checkout' : '' }}" title="Click to {{ $isCheckedIn ? 'check out' : 'check in' }}">
                         <i class="bi {{ $isCheckedIn ? 'bi-box-arrow-right' : 'bi-box-arrow-in-right' }}"></i>
                     </button>
                 </form>
+
                 <div class="click-label">Click to {{ $isCheckedIn ? 'check out' : 'check in' }}</div>
+
+                <div class="mt-4 pt-3 border-top d-flex justify-content-around text-secondary small">
+                    <div>
+                        <div class="fw-semibold text-dark">{{ $lateCountThisMonth }}</div>
+                        <div>Late Days This Month</div>
+                    </div>
+                    <div>
+                        <div class="fw-semibold text-dark">{{ number_format($lateDeductionsThisMonth, 2) }}</div>
+                        <div>Late Leave Deductions</div>
+                    </div>
+                </div>
+                <div class="mt-2 small text-muted">
+                    2 Late office arrivals in a month deduct 1 leave (or salary debit if leave is exhausted).
+                </div>
             </div>
         </section>
     </div>
@@ -85,7 +116,7 @@
         .check-body h2 {
             font-size: 18px;
             font-weight: 800;
-            margin-bottom: 24px;
+            margin-bottom: 16px;
         }
         .work-hours,
         .click-label {

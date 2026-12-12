@@ -32,8 +32,15 @@ class EnsureAccessLevel
             return match (true) {
                 $request->isMethod('get') => $user->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']),
                 str_contains($routeName, '.approve') || str_contains($routeName, '.close') => $user->hasAnyModulePermission(['payroll.approve']),
+                str_starts_with($routeName, 'payroll.deductions.') || $routeName === 'payroll.reimbursements.mark-paid' => $user->hasAnyModulePermission(['payroll.manage', 'payroll.approve']),
                 default => $user->hasAnyModulePermission(['payroll.manage']),
             };
+        }
+
+        if (str_starts_with($routeName, 'loans.')) {
+            return $request->isMethod('get')
+                ? $user->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve'])
+                : $user->hasAnyModulePermission(['payroll.manage', 'payroll.approve']);
         }
 
         return false;

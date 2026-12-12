@@ -1,12 +1,12 @@
-@extends('layouts.app', ['heading' => 'Employees', 'subheading' => 'Loan Reporting'])
+@extends('layouts.app', ['heading' => 'Payroll', 'subheading' => 'Loans / Advance against Salary — Reporting'])
 
 @section('content')
     @include('loans._nav')
-    <div class="loan-title-row"><div class="loan-title">Loan Reporting</div><a href="{{ route('loans.reporting.pdf') }}" class="btn btn-oh loan-pdf-btn"><i class="bi bi-file-earmark-pdf"></i> Download PDF</a></div>
+    <div class="loan-title-row"><div class="loan-title">Loans / Advance against Salary — Reporting</div><a href="{{ route('loans.reporting.pdf') }}" class="btn btn-oh loan-pdf-btn"><i class="bi bi-file-earmark-pdf"></i> Download PDF</a></div>
 
     <section class="loan-report-shell">
         <div class="loan-metrics">
-            <div class="loan-metric"><span>Total Loans</span><strong>{{ number_format($summary['loan_count']) }}</strong></div>
+            <div class="loan-metric"><span>Total Loans / Advances</span><strong>{{ number_format($summary['loan_count']) }}</strong></div>
             <div class="loan-metric"><span>Total Issued</span><strong>Rs. {{ number_format((float) $summary['total_issued'], 2) }}</strong></div>
             <div class="loan-metric"><span>Total Repaid</span><strong>Rs. {{ number_format((float) $summary['total_paid'], 2) }}</strong></div>
             <div class="loan-metric"><span>Outstanding</span><strong>Rs. {{ number_format((float) $summary['total_balance'], 2) }}</strong></div>
@@ -29,7 +29,7 @@
                             <td class="amount">Rs. {{ number_format((float) $row['balance'], 2) }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="5" class="empty-row">No loans found.</td></tr>
+                        <tr><td colspan="5" class="empty-row">No loans / advances found.</td></tr>
                     @endforelse
                     </tbody>
                 </table>
@@ -53,7 +53,7 @@
         <section class="loan-panel">
             <h3>Upcoming And Pending Dues</h3>
             <table class="loan-table">
-                <thead><tr><th>Due Date</th><th>Loan</th><th>Employee</th><th class="amount">Amount</th><th class="amount">Remaining</th><th>Status</th></tr></thead>
+                <thead><tr><th>Due Date</th><th>Loan / Advance</th><th>Employee</th><th class="amount">Amount</th><th class="amount">Remaining</th><th>Status</th></tr></thead>
                 <tbody>
                 @forelse($upcomingDues as $installment)
                     <tr>
@@ -101,4 +101,3 @@
     @media (max-width: 760px) { .loan-title-row { align-items: flex-start; flex-direction: column; gap: 10px; } .loan-metrics { grid-template-columns: 1fr; } }
 </style>
 @endpush
-

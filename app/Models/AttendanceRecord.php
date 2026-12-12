@@ -7,7 +7,19 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['employee_id', 'attendance_date', 'check_in_at', 'check_out_at', 'worked_minutes', 'source', 'status'])]
+#[Fillable([
+    'employee_id',
+    'attendance_date',
+    'check_in_at',
+    'check_out_at',
+    'worked_minutes',
+    'source',
+    'work_mode',
+    'is_late',
+    'late_minutes',
+    'arrival_status',
+    'status',
+])]
 class AttendanceRecord extends Model
 {
     use HasFactory;
@@ -18,6 +30,9 @@ class AttendanceRecord extends Model
             'attendance_date' => 'date',
             'check_in_at' => 'datetime',
             'check_out_at' => 'datetime',
+            'worked_minutes' => 'integer',
+            'is_late' => 'boolean',
+            'late_minutes' => 'integer',
         ];
     }
 

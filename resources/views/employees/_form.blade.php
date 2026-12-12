@@ -19,7 +19,7 @@
             ['Documents', 'bi-folder2-open', route('employees.documents.create', $employee)],
             ['Payslips', 'bi-receipt', route('payroll.batches.index')],
             ['Timesheets', 'bi-clock-history', route('employees.timesheets.index', $employee)],
-            ['Loans', 'bi-bank', route('loans.index')],
+            ['Loans / Advance against Salary', 'bi-bank', route('loans.index')],
         ] as [$label, $icon, $url])
             <a href="{{ $url }}" class="btn btn-sm btn-light border">
                 <i class="bi {{ $icon }}"></i>

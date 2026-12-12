@@ -7,21 +7,31 @@ use App\Models\Employee;
 use App\Models\EmployeeLoan;
 use App\Models\EmployeeLoanInstallment;
 use App\Models\LoanSetting;
+use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\View\View;
 use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\Response;
 
 class LoanController extends Controller
 {
     public function index(Request $request): View
     {
+        $user = $request->user();
+        $isPayrollAdmin = $this->isPayrollAdmin($user);
+        $canManageLoans = $this->canManagePayrollLoans($user);
+
+        if (! $isPayrollAdmin && ! $user?->employee) {
+            abort(403, 'Employee profile is required to access loans.');
+        }
+
         $status = $request->string('status')->toString();
         $loans = EmployeeLoan::with('employee', 'department', 'jobPosition', 'company')
+            ->when(! $isPayrollAdmin, fn ($q) => $q->where('employee_id', $user->employee->id))
             ->when($status !== '', fn ($q) => $q->where('status', $status))
             ->latest()
             ->paginate(20)
@@ -30,11 +40,15 @@ class LoanController extends Controller
         return view('loans.index', [
             'loans' => $loans,
             'status' => $status,
+            'isPayrollAdmin' => $isPayrollAdmin,
+            'canManageLoans' => $canManageLoans,
         ]);
     }
 
     public function repayments(Request $request): View
     {
+        $this->authorizePayrollManager();
+
         $status = $request->string('status')->toString();
         $installments = EmployeeLoanInstallment::with('loan.employee', 'loan.department', 'loan.company')
             ->whereHas('loan', fn ($query) => $query->whereIn('status', ['approved', 'paid']))
@@ -50,13 +64,18 @@ class LoanController extends Controller
             'loanSettings' => $this->loanSettings(),
         ]);
     }
+
     public function reporting(): View
     {
+        $this->authorizeReporting();
+
         return view('loans.reporting', $this->loanReportingData());
     }
 
     public function downloadReportingPdf(): Response
     {
+        $this->authorizeReporting();
+
         $data = $this->loanReportingData();
         $filename = 'loan-report-'.now()->format('Y-m-d').'.pdf';
 
@@ -69,6 +88,8 @@ class LoanController extends Controller
 
     public function configuration(): View
     {
+        $this->authorizePayrollManager();
+
         return view('loans.configuration', [
             'settings' => $this->loanSettings(),
         ]);
@@ -76,6 +97,8 @@ class LoanController extends Controller
 
     public function updateConfiguration(Request $request): RedirectResponse
     {
+        $this->authorizePayrollManager();
+
         $data = $request->validate([
             'default_currency_code' => ['required', 'string', 'max:10'],
             'default_loan_amount' => ['required', 'numeric', 'min:1'],
@@ -92,11 +115,13 @@ class LoanController extends Controller
             'approval_required' => $request->boolean('approval_required'),
         ]);
 
-        return back()->with('status', 'Loan configuration saved.');
+        return back()->with('status', 'Loans / Advance against Salary configuration saved.');
     }
 
     public function bulkDelete(Request $request): RedirectResponse
     {
+        $this->authorizePayrollManager();
+
         $data = $request->validate([
             'loan_ids' => ['required', 'array', 'min:1'],
             'loan_ids.*' => ['integer', 'exists:employee_loans,id'],
@@ -109,12 +134,21 @@ class LoanController extends Controller
 
     public function create(): View
     {
-        $employees = Employee::with('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')->orderBy('first_name')->get();
+        $user = auth()->user();
+        $canManageLoans = $this->canManagePayrollLoans($user);
+
+        if (! $canManageLoans && ! $user?->employee) {
+            abort(403, 'Employee profile is required to request a loan.');
+        }
+
+        $employees = $canManageLoans
+            ? Employee::with('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')->orderBy('first_name')->get()
+            : collect([$user->employee->loadMissing('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')]);
 
         return view('loans.create', [
             'employees' => $employees,
             'companies' => Company::orderBy('name')->get(),
-            'defaultCurrencyCode' => $this->loanSettings()->default_currency_code,
+            'defaultCurrencyCode' => $this->loanSettings()->default_currency_code ?: 'INR',
             'employeeMeta' => $employees->mapWithKeys(fn (Employee $employee) => [
                 $employee->id => [
                     'department' => $employee->workInformation?->department?->name,
@@ -124,22 +158,38 @@ class LoanController extends Controller
             ]),
             'loanSettings' => $this->loanSettings(),
             'loan' => null,
+            'isPayrollAdmin' => $canManageLoans,
         ]);
     }
 
     public function edit(EmployeeLoan $loan): View|RedirectResponse
     {
+        $this->authorizeLoanMutation($loan);
+
+        $user = auth()->user();
+        $canManageLoans = $this->canManagePayrollLoans($user);
+
+        if ($loan->status !== 'draft') {
+            if (! $canManageLoans) {
+                abort(403, 'Only draft loans can be edited.');
+            }
+
+            return redirect()->route('loans.show', $loan)->with('status', 'Only draft loans can be edited.');
+        }
+
         if ($loan->installments()->where('paid_amount', '>', 0)->exists()) {
             return redirect()->route('loans.show', $loan)->with('status', 'Loan cannot be edited after repayments have started.');
         }
 
-        $employees = Employee::with('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')->orderBy('first_name')->get();
+        $employees = $canManageLoans
+            ? Employee::with('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')->orderBy('first_name')->get()
+            : collect([$user->employee->loadMissing('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')]);
         $loan->load('installments');
 
         return view('loans.create', [
             'employees' => $employees,
             'companies' => Company::orderBy('name')->get(),
-            'defaultCurrencyCode' => $this->loanSettings()->default_currency_code,
+            'defaultCurrencyCode' => $this->loanSettings()->default_currency_code ?: 'INR',
             'employeeMeta' => $employees->mapWithKeys(fn (Employee $employee) => [
                 $employee->id => [
                     'department' => $employee->workInformation?->department?->name,
@@ -149,15 +199,29 @@ class LoanController extends Controller
             ]),
             'loanSettings' => $this->loanSettings(),
             'loan' => $loan,
+            'isPayrollAdmin' => $canManageLoans,
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        $canManageLoans = $this->canManagePayrollLoans($user);
+
+        if (! $canManageLoans && ! $user?->employee) {
+            abort(403, 'Employee profile is required to request a loan.');
+        }
+
+        if (! $canManageLoans) {
+            $request->merge(['employee_id' => $user->employee->id]);
+        }
+
         $data = $this->validateLoan($request);
         $this->validateInstallmentSplit($data);
 
-        $employee = Employee::with('workInformation')->findOrFail($data['employee_id']);
+        $employee = $canManageLoans
+            ? Employee::with('workInformation')->findOrFail($data['employee_id'])
+            : $user->employee->loadMissing('workInformation');
         $action = $request->string('action', 'draft')->toString();
 
         $loan = EmployeeLoan::create([
@@ -170,7 +234,7 @@ class LoanController extends Controller
             'loan_amount' => $data['loan_amount'],
             'number_of_installments' => $data['number_of_installments'],
             'payment_start_date' => $data['payment_start_date'],
-            'currency_code' => $data['currency_code'] ?? $this->loanSettings()->default_currency_code,
+            'currency_code' => ($data['currency_code'] ?? null) ?: ($this->loanSettings()->default_currency_code ?: 'INR'),
             'status' => $action === 'submit' ? 'submitted' : 'draft',
             'total_amount' => $data['loan_amount'],
             'total_paid_amount' => 0,
@@ -193,16 +257,21 @@ class LoanController extends Controller
 
     public function show(EmployeeLoan $loan): View
     {
+        $this->authorizeLoanAccess($loan);
+
         $loan->load('employee.workInformation.department', 'employee.workInformation.jobPosition', 'company', 'installments');
 
         return view('loans.show', [
             'loanSettings' => $this->loanSettings(),
             'loan' => $loan,
+            'canManageLoans' => $this->canManagePayrollLoans(auth()->user()),
         ]);
     }
 
     public function downloadLoanReportPdf(EmployeeLoan $loan): Response
     {
+        $this->authorizeLoanAccess($loan);
+
         $loan->load('employee.workInformation.department', 'employee.workInformation.jobPosition', 'department', 'jobPosition', 'company', 'installments');
         $safeLoanNumber = preg_replace('/[^A-Za-z0-9_-]+/', '-', $loan->loan_number ?: (string) $loan->id);
         $filename = 'loan-report-'.$safeLoanNumber.'.pdf';
@@ -217,14 +286,33 @@ class LoanController extends Controller
 
     public function update(Request $request, EmployeeLoan $loan): RedirectResponse
     {
+        $this->authorizeLoanMutation($loan);
+
+        $user = $request->user();
+        $canManageLoans = $this->canManagePayrollLoans($user);
+
+        if ($loan->status !== 'draft') {
+            if (! $canManageLoans) {
+                abort(403, 'Only draft loans can be updated.');
+            }
+
+            return redirect()->route('loans.show', $loan)->with('status', 'Only draft loans can be updated.');
+        }
+
         if ($loan->installments()->where('paid_amount', '>', 0)->exists()) {
             return redirect()->route('loans.show', $loan)->with('status', 'Loan cannot be updated after repayments have started.');
+        }
+
+        if (! $canManageLoans) {
+            $request->merge(['employee_id' => $user->employee->id]);
         }
 
         $data = $this->validateLoan($request);
         $this->validateInstallmentSplit($data);
 
-        $employee = Employee::with('workInformation')->findOrFail($data['employee_id']);
+        $employee = $canManageLoans
+            ? Employee::with('workInformation')->findOrFail($data['employee_id'])
+            : $user->employee->loadMissing('workInformation');
         $action = $request->string('action', 'draft')->toString();
 
         $loan->update([
@@ -236,7 +324,7 @@ class LoanController extends Controller
             'loan_amount' => $data['loan_amount'],
             'number_of_installments' => $data['number_of_installments'],
             'payment_start_date' => $data['payment_start_date'],
-            'currency_code' => $data['currency_code'] ?? $this->loanSettings()->default_currency_code,
+            'currency_code' => ($data['currency_code'] ?? null) ?: ($this->loanSettings()->default_currency_code ?: 'INR'),
             'status' => $action === 'submit' ? 'submitted' : 'draft',
             'total_amount' => $data['loan_amount'],
             'total_paid_amount' => 0,
@@ -258,6 +346,16 @@ class LoanController extends Controller
 
     public function computeInstallments(EmployeeLoan $loan): RedirectResponse
     {
+        $this->authorizeLoanMutation($loan);
+
+        if ($loan->status !== 'draft') {
+            if (! $this->canManagePayrollLoans(auth()->user())) {
+                abort(403, 'Installments can only be computed on draft loans.');
+            }
+
+            return back()->with('status', 'Installments can only be computed on draft loans.');
+        }
+
         if ($loan->installments()->where('paid_amount', '>', 0)->exists()) {
             return back()->with('status', 'Installments cannot be recomputed after repayments have started.');
         }
@@ -274,6 +372,16 @@ class LoanController extends Controller
 
     public function submit(EmployeeLoan $loan): RedirectResponse
     {
+        $this->authorizeLoanMutation($loan);
+
+        if ($loan->status !== 'draft') {
+            if (! $this->canManagePayrollLoans(auth()->user())) {
+                abort(403, 'Only draft loans can be submitted.');
+            }
+
+            return back()->with('status', 'Only draft loans can be submitted.');
+        }
+
         if ($loan->installments()->count() === 0) {
             return back()->with('status', 'Compute installments before submit.');
         }
@@ -290,6 +398,8 @@ class LoanController extends Controller
 
     public function approve(Request $request, EmployeeLoan $loan): RedirectResponse
     {
+        $this->authorizePayrollManager();
+
         $data = $request->validate([
             'treasury_account' => ['required', 'string', 'max:120'],
             'loan_account' => ['required', 'string', 'max:120'],
@@ -314,6 +424,8 @@ class LoanController extends Controller
 
     public function storeRepayment(Request $request, EmployeeLoanInstallment $installment): RedirectResponse
     {
+        $this->authorizePayrollManager();
+
         $installment->load('loan');
         $loan = $installment->loan;
 
@@ -363,6 +475,8 @@ class LoanController extends Controller
 
     public function refuse(Request $request, EmployeeLoan $loan): RedirectResponse
     {
+        $this->authorizePayrollManager();
+
         $data = $request->validate(['refusal_reason' => ['nullable', 'string', 'max:1000']]);
         $loan->update([
             'status' => 'refused',
@@ -371,17 +485,31 @@ class LoanController extends Controller
             'refused_by' => $this->actorName(),
             'refused_ip' => $request->ip(),
         ]);
+
         return back()->with('status', 'Loan refused.');
     }
 
     public function cancel(Request $request, EmployeeLoan $loan): RedirectResponse
     {
+        $this->authorizeLoanMutation($loan);
+
+        $canManageLoans = $this->canManagePayrollLoans($request->user());
+
+        if (! $canManageLoans && ! in_array($loan->status, ['draft', 'submitted'], true)) {
+            abort(403, 'Only draft or submitted loans can be cancelled.');
+        }
+
+        if (in_array($loan->status, ['paid', 'refused', 'cancelled'], true)) {
+            return back()->with('status', 'This loan cannot be cancelled in its current state.');
+        }
+
         $loan->update([
             'status' => 'cancelled',
             'cancelled_at' => now(),
             'cancelled_by' => $this->actorName(),
             'cancelled_ip' => $request->ip(),
         ]);
+
         return back()->with('status', 'Loan cancelled.');
     }
 
@@ -522,7 +650,14 @@ class LoanController extends Controller
 
     private function loanSettings(): LoanSetting
     {
-        return LoanSetting::firstOrCreate([]);
+        return LoanSetting::firstOrCreate([], [
+            'default_currency_code' => 'INR',
+            'default_loan_amount' => 6000,
+            'minimum_loan_amount' => 1,
+            'default_installments' => 3,
+            'approval_required' => true,
+            'default_payment_method' => 'salary_deduction',
+        ]);
     }
 
     private function employeeLoanBalances(Collection $loans): Collection
@@ -562,5 +697,54 @@ class LoanController extends Controller
     {
         return auth()->user()?->name ?? 'Mitchell Admin';
     }
-}
 
+    private function isPayrollAdmin(?User $user): bool
+    {
+        return $user !== null
+            && ($user->isSuperAdmin() || $user->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']));
+    }
+
+    private function canManagePayrollLoans(?User $user): bool
+    {
+        return $user !== null
+            && ($user->isSuperAdmin() || $user->hasAnyModulePermission(['payroll.manage', 'payroll.approve']));
+    }
+
+    private function authorizeLoanAccess(EmployeeLoan $loan): void
+    {
+        $user = auth()->user();
+        if ($this->isPayrollAdmin($user)) {
+            return;
+        }
+
+        if (! $user?->employee || (int) $loan->employee_id !== (int) $user->employee->id) {
+            abort(403, 'You do not have permission to access this loan.');
+        }
+    }
+
+    private function authorizeLoanMutation(EmployeeLoan $loan): void
+    {
+        $user = auth()->user();
+        if ($this->canManagePayrollLoans($user)) {
+            return;
+        }
+
+        if (! $user?->employee || (int) $loan->employee_id !== (int) $user->employee->id) {
+            abort(403, 'You do not have permission to modify this loan.');
+        }
+    }
+
+    private function authorizePayrollManager(): void
+    {
+        if (! $this->canManagePayrollLoans(auth()->user())) {
+            abort(403, 'You do not have permission to perform this loan action.');
+        }
+    }
+
+    private function authorizeReporting(): void
+    {
+        if (! $this->isPayrollAdmin(auth()->user())) {
+            abort(403, 'You do not have permission to view loan reporting.');
+        }
+    }
+}

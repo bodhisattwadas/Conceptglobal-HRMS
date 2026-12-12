@@ -174,6 +174,10 @@
                     <i class="bi bi-person-workspace"></i>
                     HR Administration
                 </a>
+                <a href="{{ route('attendance.check') }}" @class(['active' => request()->routeIs('attendance.*')])>
+                    <i class="bi bi-calendar-check"></i>
+                    Attendance
+                </a>
                 <a href="{{ route('leaves.requests') }}" @class(['active' => request()->routeIs('leaves.*')])>
                     <i class="bi bi-briefcase"></i>
                     Leave
@@ -182,11 +186,7 @@
                     <i class="bi bi-house-check"></i>
                     Work From Home
                 </a>
-                <a href="{{ route('loans.index') }}" @class(['active' => request()->routeIs('loans.*')])>
-                    <i class="bi bi-cash-coin"></i>
-                    Loans
-                </a>
-                <a href="{{ route('payroll.structures.index') }}" @class(['active' => request()->routeIs('payroll.*')])>
+                <a href="{{ route('payroll.structures.index') }}" @class(['active' => request()->routeIs('payroll.*') || request()->routeIs('loans.*')])>
                     <i class="bi bi-cash-stack"></i>
                     Payroll
                 </a>
@@ -194,10 +194,21 @@
                     <i class="bi bi-clock-history"></i>
                     Timesheets
                 </a>
-            @else
+            @elseif(auth()->check())
+                @php
+                    $hasPayrollAdminPermission = auth()->user()?->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']) ?? false;
+                @endphp
                 <a href="{{ route('employee.dashboard') }}" @class(['active' => request()->routeIs('employee.*')])>
                     <i class="bi bi-speedometer2"></i>
                     My Dashboard
+                </a>
+                <a href="{{ route('attendance.check') }}" @class(['active' => request()->routeIs('attendance.*')])>
+                    <i class="bi bi-calendar-check"></i>
+                    Attendance
+                </a>
+                <a href="{{ route('leaves.my') }}" @class(['active' => request()->routeIs('leaves.*')])>
+                    <i class="bi bi-briefcase"></i>
+                    Leave
                 </a>
                 @if(auth()->user()?->hasAnyModulePermission(['wfh.request', 'wfh.team.view', 'wfh.approve', 'wfh.manage', 'wfh.report']))
                     <a href="{{ auth()->user()->hasModulePermission('wfh.request') ? route('work-from-home.my-requests') : route('work-from-home.requests') }}" @class(['active' => request()->routeIs('work-from-home.*')])>
@@ -205,6 +216,10 @@
                         Work From Home
                     </a>
                 @endif
+                <a href="{{ $hasPayrollAdminPermission ? route('payroll.structures.index') : route('payroll.reimbursements.index') }}" @class(['active' => request()->routeIs('payroll.*') || request()->routeIs('loans.*')])>
+                    <i class="bi bi-cash-stack"></i>
+                    Payroll
+                </a>
             @endif
             <form method="post" action="{{ route('logout') }}" class="mt-2">
                 @csrf

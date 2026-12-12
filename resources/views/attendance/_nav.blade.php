@@ -1,12 +1,20 @@
 <nav class="v15-topbar">
         <div class="v15-left">
             <a href="{{ route('attendance.check') }}" class="v15-title"><i class="bi bi-grid-3x3-gap-fill"></i> Attendances</a>
-            <a href="{{ route('attendance.check') }}">Check In / Check Out</a>
-            <a href="{{ route('attendance.check') }}">Kiosk Mode</a>
-            <a href="{{ route('attendance.records') }}">Attendances</a>
-            <a href="{{ route('attendance.regularization.show', \App\Models\AttendanceRegularizationRequest::whereHas('employee', fn ($query) => $query->where('first_name', 'Ronnie'))->first()?->id ?? \App\Models\AttendanceRegularizationRequest::first()?->id ?? 1) }}">Attendance Regularization</a>
-            <a href="{{ route('attendance.reporting') }}">Reporting</a>
-            <a href="#"><i class="bi bi-plus-lg"></i></a>
+            <a href="{{ route('attendance.check') }}">Check In / Out</a>
+            <a href="{{ route('attendance.records') }}">Attendance Records</a>
+            @if (auth()->user()?->isSuperAdmin())
+                @php
+                    $navRegularizationId = \App\Models\AttendanceRegularizationRequest::query()
+                        ->whereHas('employee', fn ($query) => $query->where('first_name', 'Ronnie'))
+                        ->value('id')
+                        ?? \App\Models\AttendanceRegularizationRequest::query()->value('id');
+                @endphp
+                @if ($navRegularizationId)
+                    <a href="{{ route('attendance.regularization.show', $navRegularizationId) }}">Attendance Regularization</a>
+                @endif
+                <a href="{{ route('attendance.reporting') }}">Reporting</a>
+            @endif
         </div>
 </nav>
 

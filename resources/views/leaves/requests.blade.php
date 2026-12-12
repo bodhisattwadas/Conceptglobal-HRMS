@@ -1,7 +1,9 @@
-@extends('layouts.app', ['heading' => 'Leaves', 'subheading' => 'Approvals'])
+@extends('layouts.app', ['heading' => 'Leaves', 'subheading' => auth()->user()?->isSuperAdmin() ? 'Approvals' : 'Leave Requests'])
 
 @section('content')
     @include('leaves._nav', ['appTitle' => 'Leaves'])
+
+    @php($isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false)
 
     <div class="oh-page-title">
         <h1>Leave Requests</h1>
@@ -24,6 +26,8 @@
             <span>Pending Requests: {{ $summary['to_approve'] }}</span>
             <span>Approved Requests: {{ $summary['approved'] }}</span>
             <span>Rejected Requests: {{ $summary['refused'] }}</span>
+            <span>Deducted (Late / WFH): {{ number_format((float) ($summary['deducted_days'] ?? 0), 2) }}</span>
+            <span>Remaining Balance: {{ number_format((float) ($summary['remaining_days'] ?? 0), 2) }}</span>
         </div>
         <div class="text-end small text-secondary">{{ $requests->firstItem() ?? 0 }}-{{ $requests->lastItem() ?? 0 }} / {{ $requests->total() }}</div>
     </div>
@@ -34,6 +38,7 @@
             <th>Time Off Type</th>
             <th>Dates</th>
             <th class="text-end">Duration</th>
+            <th class="text-end">Deducted</th>
             <th class="text-end">Remaining</th>
             <th>Status</th>
             <th>Approval</th>
@@ -46,21 +51,24 @@
                 <td>{{ $request->leaveType->name }}</td>
                 <td>{{ $request->from_date->format('d/m/Y') }} - {{ $request->to_date->format('d/m/Y') }}</td>
                 <td class="text-end">{{ number_format((float) $request->duration_days, 2) }} Days</td>
+                <td class="text-end">{{ number_format((float) ($request->current_deducted_leave_days ?? 0), 2) }}</td>
                 <td class="text-end">{{ number_format((float) $request->current_remaining_leave_days, 2) }}</td>
                 <td><span class="leave-status {{ $request->status }}">{{ ucfirst(str_replace('_', ' ', $request->status)) }}</span></td>
                 <td>
-                    @if($request->status === 'to_approve')
+                    @if($request->status === 'to_approve' && $isSuperAdmin)
                         <div class="leave-actions-inline">
                             <form method="post" action="{{ route('leaves.approvals.approve', $request) }}">@csrf @method('patch')<button class="btn btn-oh btn-sm">Approve</button></form>
                             <form method="post" action="{{ route('leaves.approvals.refuse', $request) }}">@csrf @method('patch')<button class="btn btn-oh-light btn-sm">Refuse</button></form>
                         </div>
+                    @elseif($request->status === 'to_approve')
+                        <span class="text-secondary small">Pending Approval</span>
                     @else
                         <span class="text-secondary small">{{ $request->approved_at?->format('d/m/Y H:i') ?? $request->refused_at?->format('d/m/Y H:i') }}</span>
                     @endif
                 </td>
             </tr>
         @empty
-            <tr><td colspan="7" class="text-center text-secondary py-4">No leave requests found.</td></tr>
+            <tr><td colspan="8" class="text-center text-secondary py-4">No leave requests found.</td></tr>
         @endforelse
         </tbody>
     </table>
@@ -83,4 +91,3 @@
         .leave-status.refused { background: #dc2626; }
     </style>
 @endpush
-
