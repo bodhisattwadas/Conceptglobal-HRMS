@@ -72,7 +72,7 @@
                     <div class="col-12">
                         <label class="form-label fw-bold">Apply for Specific Dates</label>
                         <div class="d-flex flex-wrap gap-2 align-items-center">
-                            <input type="date" class="form-control w-auto" data-specific-date-picker>
+                            <input type="text" class="form-control w-auto wfh-calendar-input" placeholder="Select weekday (YYYY-MM-DD)" autocomplete="off" data-specific-date-picker>
                             <button type="button" class="btn btn-oh-light" data-add-specific-date>
                                 <i class="bi bi-plus-lg"></i> Add Date
                             </button>
@@ -92,11 +92,11 @@
 
                     <div class="col-md-6">
                         <label class="form-label fw-bold">From Date <span class="text-secondary fw-normal small">(Range Fallback)</span></label>
-                        <input name="from_date" type="date" class="form-control" value="{{ old('from_date') }}" data-from-date>
+                        <input name="from_date" type="text" class="form-control wfh-calendar-input" placeholder="Select weekday (YYYY-MM-DD)" autocomplete="off" value="{{ old('from_date') }}" data-from-date>
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-bold">To Date <span class="text-secondary fw-normal small">(Range Fallback)</span></label>
-                        <input name="to_date" type="date" class="form-control" value="{{ old('to_date') }}" data-to-date>
+                        <input name="to_date" type="text" class="form-control wfh-calendar-input" placeholder="Select weekday (YYYY-MM-DD)" autocomplete="off" value="{{ old('to_date') }}" data-to-date>
                     </div>
                     <div class="col-12">
                         <label class="form-label fw-bold">Reason / Work Plan</label>
@@ -109,6 +109,7 @@
 @endsection
 
 @push('styles')
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
     <style>
         .content > section { padding-bottom: 0 !important; }
         .wfh-quota-band { background: #f8f5fc; border: 1px solid #dfd3f2; margin-bottom: 18px; padding: 12px 14px; }
@@ -116,10 +117,14 @@
         .wfh-quota-pill-total { background: #7e57a3; border-color: #7e57a3; color: #fff; }
         .wfh-date-range-total { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; font-weight: 800; padding: 5px 9px; }
         .wfh-date-chip { align-items: center; background: #ede9fe; border: 1px solid #c4b5fd; border-radius: 4px; color: #4c1d95; display: inline-flex; font-size: 13px; font-weight: 600; gap: 6px; padding: 4px 8px; }
+        .wfh-calendar-input { background-color: #fff !important; cursor: pointer; }
+        .flatpickr-day.selected, .flatpickr-day.selected:hover { background: #7e57a3; border-color: #7e57a3; }
+        .flatpickr-day.flatpickr-disabled, .flatpickr-day.flatpickr-disabled:hover { background: #f1f5f9; color: #cbd5e1; cursor: not-allowed; text-decoration: line-through; }
     </style>
 @endpush
 
 @push('scripts')
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             const quotaMap = @json($quotaSummaries);
@@ -194,6 +199,60 @@
                 return day === 0 || day === 6;
             }
 
+            let specificCalendar = null;
+            let toCalendar = null;
+
+            if (typeof window.flatpickr === 'function') {
+                const disableWeekends = [
+                    function (date) {
+                        return date.getDay() === 0 || date.getDay() === 6;
+                    },
+                ];
+
+                if (picker) {
+                    specificCalendar = window.flatpickr(picker, {
+                        dateFormat: 'Y-m-d',
+                        allowInput: false,
+                        disable: disableWeekends,
+                        onChange: function () {
+                            weekendWarning?.classList.add('d-none');
+                        },
+                    });
+                }
+
+                if (toDate) {
+                    toCalendar = window.flatpickr(toDate, {
+                        dateFormat: 'Y-m-d',
+                        allowInput: false,
+                        disable: disableWeekends,
+                        minDate: fromDate?.value || null,
+                        defaultDate: toDate.value || null,
+                        onChange: function () {
+                            updateTotal();
+                        },
+                    });
+                }
+
+                if (fromDate) {
+                    window.flatpickr(fromDate, {
+                        dateFormat: 'Y-m-d',
+                        allowInput: false,
+                        disable: disableWeekends,
+                        defaultDate: fromDate.value || null,
+                        onChange: function (_selectedDates, dateStr) {
+                            if (toCalendar) {
+                                toCalendar.set('minDate', dateStr || null);
+                            }
+                            updateTotal();
+                        },
+                    });
+                }
+            } else {
+                [picker, fromDate, toDate].forEach((input) => {
+                    if (input) input.type = 'date';
+                });
+            }
+
             addBtn?.addEventListener('click', () => {
                 const value = picker?.value?.trim();
                 if (!value) return;
@@ -204,7 +263,11 @@
                 }
                 weekendWarning?.classList.add('d-none');
                 renderSpecificDates([...selectedSpecificDates(), value]);
-                picker.value = '';
+                if (specificCalendar) {
+                    specificCalendar.clear();
+                } else {
+                    picker.value = '';
+                }
             });
 
             function updateTotal() {

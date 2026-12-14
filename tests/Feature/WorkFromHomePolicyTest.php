@@ -308,10 +308,12 @@ class WorkFromHomePolicyTest extends TestCase
 
         $this->actingAs($env['employeeUser']);
 
-        // Create view displays the updated approval instruction
+        // Create view displays the updated approval instruction and weekend-blocking calendar
         $this->get(route('work-from-home.requests.create'))
             ->assertOk()
-            ->assertSee('Sr.Manager approval must be requested at least 2 working days before the WFH date.');
+            ->assertSee('Sr.Manager approval must be requested at least 2 working days before the WFH date.')
+            ->assertSee('flatpickr')
+            ->assertSee('disableWeekends');
 
         // Specific Saturday/Sunday dates are rejected
         $this->post(route('work-from-home.requests.store'), [
@@ -350,7 +352,9 @@ class WorkFromHomePolicyTest extends TestCase
         $draftForEdit = LeaveRequest::where('description', 'Draft for edit instruction check')->firstOrFail();
         $this->get(route('work-from-home.requests.edit', $draftForEdit))
             ->assertOk()
-            ->assertSee('Sr.Manager approval must be requested at least 2 working days before the WFH date.');
+            ->assertSee('Sr.Manager approval must be requested at least 2 working days before the WFH date.')
+            ->assertSee('flatpickr')
+            ->assertSee('disableWeekends');
         $draftForEdit->wfhDays()->delete();
         $draftForEdit->delete();
 
