@@ -138,9 +138,12 @@ class AbsenceAndBalanceServicesTest extends TestCase
             $policy->expandDates(['2026-08-10', '2026-08-03', '2026-08-05', '2026-08-03'], null, null)
         );
         $this->assertSame(
-            ['2026-08-01', '2026-08-02', '2026-08-03'],
-            $policy->expandDates(null, '2026-08-01', '2026-08-03')
+            ['2026-08-03', '2026-08-04', '2026-08-05'],
+            $policy->expandDates(null, '2026-08-01', '2026-08-05')
         );
+        $this->assertSame(1, $policy->workingDaysBetween(Carbon::parse('2026-08-14'), Carbon::parse('2026-08-17')));
+        $this->assertSame(2, $policy->workingDaysBetween(Carbon::parse('2026-08-13'), Carbon::parse('2026-08-17')));
+        $this->assertSame(2, $policy->workingDaysBetween(Carbon::parse('2026-08-14'), Carbon::parse('2026-08-18')));
 
         // Existing 2 intimation days in 2026-08
         $existingReq = LeaveRequest::create([

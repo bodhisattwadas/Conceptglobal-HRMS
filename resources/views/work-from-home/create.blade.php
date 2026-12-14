@@ -45,8 +45,8 @@
                     </div>
                     <div class="small text-secondary mt-2">
                         Up to <strong>2 WFH days/month</strong> are accepted with intimation to your Sr. Manager.
-                        Days <strong>3–4 in a month</strong> require <strong>prior Sr. Manager approval</strong> requested at least <strong>2 days before</strong> the WFH date.
-                        More than <strong>4 WFH days/month</strong> are not entertained or approved.
+                        For days <strong>3–4 in a month</strong>, <strong>Sr.Manager approval must be requested at least 2 working days before the WFH date.</strong>
+                        More than <strong>4 WFH days/month</strong> are not entertained or approved. Saturdays and Sundays are excluded from WFH requests.
                     </div>
                 </div>
 
@@ -76,8 +76,9 @@
                             <button type="button" class="btn btn-oh-light" data-add-specific-date>
                                 <i class="bi bi-plus-lg"></i> Add Date
                             </button>
-                            <span class="small text-secondary">Add one or more specific WFH dates, or use the date range fallback below.</span>
+                            <span class="small text-secondary">Add one or more specific WFH dates (Monday–Friday), or use the date range fallback below (Saturdays and Sundays are excluded).</span>
                         </div>
+                        <div class="small text-danger mt-1 d-none" data-weekend-warning>Saturdays and Sundays are excluded from WFH requests.</div>
                         <div class="d-flex flex-wrap gap-2 mt-2" data-specific-dates-list>
                             @foreach ($initialSpecificDates as $dateItem)
                                 <span class="wfh-date-chip" data-date-chip="{{ $dateItem }}">
@@ -129,6 +130,7 @@
 
             const picker = document.querySelector('[data-specific-date-picker]');
             const addBtn = document.querySelector('[data-add-specific-date]');
+            const weekendWarning = document.querySelector('[data-weekend-warning]');
             const listEl = document.querySelector('[data-specific-dates-list]');
             const fromDate = document.querySelector('[data-from-date]');
             const toDate = document.querySelector('[data-to-date]');
@@ -180,18 +182,30 @@
                 });
             });
 
-            addBtn?.addEventListener('click', () => {
-                const value = picker?.value?.trim();
-                if (!value) return;
-                renderSpecificDates([...selectedSpecificDates(), value]);
-                picker.value = '';
-            });
-
             function parseLocalDate(value) {
                 if (!value) return null;
                 const parts = value.split('-').map(Number);
                 return parts.length === 3 && !parts.some(Number.isNaN) ? new Date(parts[0], parts[1] - 1, parts[2]) : null;
             }
+
+            function isWeekendDate(date) {
+                if (!date) return false;
+                const day = date.getDay();
+                return day === 0 || day === 6;
+            }
+
+            addBtn?.addEventListener('click', () => {
+                const value = picker?.value?.trim();
+                if (!value) return;
+                const parsed = parseLocalDate(value);
+                if (isWeekendDate(parsed)) {
+                    weekendWarning?.classList.remove('d-none');
+                    return;
+                }
+                weekendWarning?.classList.add('d-none');
+                renderSpecificDates([...selectedSpecificDates(), value]);
+                picker.value = '';
+            });
 
             function updateTotal() {
                 const specific = selectedSpecificDates();
@@ -205,7 +219,15 @@
                     totalValue.textContent = '0.00';
                     return;
                 }
-                totalValue.textContent = (Math.round((end - start) / 86400000) + 1).toFixed(2);
+                let workingDays = 0;
+                const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+                while (cursor <= end) {
+                    if (!isWeekendDate(cursor)) {
+                        workingDays++;
+                    }
+                    cursor.setDate(cursor.getDate() + 1);
+                }
+                totalValue.textContent = workingDays.toFixed(2);
             }
 
             function updateQuotaDisplay() {

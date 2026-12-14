@@ -541,7 +541,7 @@ class WorkFromHomeController extends Controller
 
         if ($dates === []) {
             throw ValidationException::withMessages([
-                'from_date' => 'Please select at least one Work From Home date.',
+                'from_date' => 'Please select at least one working day (Monday to Friday). Saturdays and Sundays are excluded from Work From Home requests.',
             ]);
         }
 

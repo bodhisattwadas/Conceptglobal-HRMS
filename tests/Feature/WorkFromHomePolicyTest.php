@@ -300,4 +300,79 @@ class WorkFromHomePolicyTest extends TestCase
         $this->assertEquals(1.0, (float) $payrollDebits->first()->salary_debit_days);
         $this->assertEquals(1000.00, (float) $payrollDebits->first()->amount);
     }
+
+    public function test_wfh_excludes_weekends_enforces_two_working_days_lead_time_and_shows_updated_quota_instruction(): void
+    {
+        $env = $this->seedWfhEnvironment();
+        Carbon::setTestNow(Carbon::create(2026, 12, 14, 10, 0, 0, 'Asia/Kolkata')); // Monday
+
+        $this->actingAs($env['employeeUser']);
+
+        // Create view displays the updated approval instruction
+        $this->get(route('work-from-home.requests.create'))
+            ->assertOk()
+            ->assertSee('Sr.Manager approval must be requested at least 2 working days before the WFH date.');
+
+        // Specific Saturday/Sunday dates are rejected
+        $this->post(route('work-from-home.requests.store'), [
+            'specific_dates' => ['2026-12-19', '2026-12-20'], // Sat, Sun
+            'description' => 'Weekend specific dates',
+        ])->assertSessionHasErrors('from_date');
+
+        // Weekend-only date range is rejected
+        $this->post(route('work-from-home.requests.store'), [
+            'from_date' => '2026-12-19', // Saturday
+            'to_date' => '2026-12-20', // Sunday
+            'description' => 'Weekend-only range',
+        ])->assertSessionHasErrors('from_date');
+
+        // Range spanning a weekend (Fri Dec 18 -> Mon Dec 21) excludes Sat/Sun and counts 2 working days (slots 1-2 intimation)
+        $rangeResp = $this->post(route('work-from-home.requests.store'), [
+            'from_date' => '2026-12-18', // Friday
+            'to_date' => '2026-12-21', // Monday
+            'description' => 'Range across weekend',
+        ]);
+        $rangeWfh = LeaveRequest::where('employee_id', $env['employee']->id)
+            ->where('description', 'Range across weekend')
+            ->firstOrFail();
+        $rangeResp->assertRedirect(route('work-from-home.requests.show', $rangeWfh));
+        $this->assertSame(['2026-12-18', '2026-12-21'], $rangeWfh->requested_dates);
+        $this->assertEquals(2.0, (float) $rangeWfh->duration_days);
+        $this->assertSame('intimation', $rangeWfh->wfh_tier);
+        $this->assertSame(['2026-12-18', '2026-12-21'], WorkFromHomeDay::where('leave_request_id', $rangeWfh->id)->orderBy('wfh_date')->pluck('wfh_date')->map->toDateString()->all());
+
+        // Edit view on a draft also shows the updated approval instruction
+        $this->post(route('work-from-home.requests.store'), [
+            'specific_dates' => ['2026-12-29'],
+            'description' => 'Draft for edit instruction check',
+            'submit_action' => 'draft',
+        ])->assertRedirect();
+        $draftForEdit = LeaveRequest::where('description', 'Draft for edit instruction check')->firstOrFail();
+        $this->get(route('work-from-home.requests.edit', $draftForEdit))
+            ->assertOk()
+            ->assertSee('Sr.Manager approval must be requested at least 2 working days before the WFH date.');
+        $draftForEdit->wfhDays()->delete();
+        $draftForEdit->delete();
+
+        // Now slots 1-2 in Dec are used; slot 3 requires at least 2 WORKING days lead time:
+        // Applying on Friday Dec 25 for Monday Dec 28 -> 3 calendar days, but only 1 working day (Mon) -> REJECTED
+        Carbon::setTestNow(Carbon::create(2026, 12, 25, 10, 0, 0, 'Asia/Kolkata')); // Friday
+        $this->post(route('work-from-home.requests.store'), [
+            'specific_dates' => ['2026-12-28'], // Monday
+            'description' => 'Friday for Monday only 1 working day',
+        ])->assertSessionHasErrors('from_date');
+
+        // Applying on Friday Dec 25 for Tuesday Dec 29 -> 2 working days (Mon, Tue) -> ACCEPTED
+        $this->post(route('work-from-home.requests.store'), [
+            'specific_dates' => ['2026-12-29'], // Tuesday
+            'description' => 'Friday for Tuesday 2 working days',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        // Applying on Thursday Dec 24 for Monday Dec 28 -> 2 working days (Fri, Mon) -> ACCEPTED
+        Carbon::setTestNow(Carbon::create(2026, 12, 24, 10, 0, 0, 'Asia/Kolkata')); // Thursday
+        $this->post(route('work-from-home.requests.store'), [
+            'specific_dates' => ['2026-12-28'], // Monday
+            'description' => 'Thursday for Monday 2 working days',
+        ])->assertSessionHasNoErrors()->assertRedirect();
+    }
 }

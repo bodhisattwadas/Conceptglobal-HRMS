@@ -139,7 +139,7 @@ class PayrollReimbursementController extends Controller
             $attachments[] = [
                 'name' => $file->getClientOriginalName(),
                 'path' => $path,
-                'mime' => $file->getClientMimeType(),
+                'mime' => $file->getMimeType() ?: $file->getClientMimeType(),
                 'size' => $file->getSize(),
                 'uploaded_at' => now()->toIso8601String(),
             ];
@@ -152,31 +152,41 @@ class PayrollReimbursementController extends Controller
             'default_working_hours_per_day' => 8,
         ]);
 
-        $reimbursement = DB::transaction(function () use ($data, $employee, $attachments, $status, $user, $settings): PayrollReimbursement {
-            $record = PayrollReimbursement::create([
-                'reimbursement_number' => 'RMB-TMP-'.Str::uuid()->toString(),
-                'employee_id' => $employee->id,
-                'company_id' => $employee->workInformation?->company_id,
-                'title' => $data['title'],
-                'category' => $data['category'],
-                'expense_date' => $data['expense_date'],
-                'amount' => round((float) $data['amount'], 2),
-                'currency_code' => ($data['currency_code'] ?? null) ?: ($settings->default_currency_code ?: 'INR'),
-                'description' => $data['description'] ?? null,
-                'document_path' => $attachments[0]['path'] ?? null,
-                'document_name' => $attachments[0]['name'] ?? null,
-                'attachments' => $attachments,
-                'status' => $status,
-                'submitted_at' => now(),
-                'submitted_by' => $user->id,
-            ]);
+        try {
+            $reimbursement = DB::transaction(function () use ($data, $employee, $attachments, $status, $user, $settings): PayrollReimbursement {
+                $record = PayrollReimbursement::create([
+                    'reimbursement_number' => 'RMB-TMP-'.Str::lower(Str::random(24)),
+                    'employee_id' => $employee->id,
+                    'company_id' => $employee->workInformation?->company_id,
+                    'title' => $data['title'],
+                    'category' => $data['category'],
+                    'expense_date' => $data['expense_date'],
+                    'amount' => round((float) $data['amount'], 2),
+                    'currency_code' => ($data['currency_code'] ?? null) ?: ($settings->default_currency_code ?: 'INR'),
+                    'description' => $data['description'] ?? null,
+                    'document_path' => $attachments[0]['path'] ?? null,
+                    'document_name' => $attachments[0]['name'] ?? null,
+                    'attachments' => $attachments,
+                    'status' => $status,
+                    'submitted_at' => now(),
+                    'submitted_by' => $user->id,
+                ]);
 
-            $record->update([
-                'reimbursement_number' => 'RMB/'.str_pad((string) $record->id, 4, '0', STR_PAD_LEFT),
-            ]);
+                $record->update([
+                    'reimbursement_number' => 'RMB/'.str_pad((string) $record->id, 4, '0', STR_PAD_LEFT),
+                ]);
 
-            return $record;
-        });
+                return $record;
+            });
+        } catch (\Throwable $exception) {
+            foreach ($attachments as $attachment) {
+                if (! empty($attachment['path'])) {
+                    Storage::disk('local')->delete($attachment['path']);
+                }
+            }
+
+            throw $exception;
+        }
 
         return redirect()
             ->route('payroll.reimbursements.show', $reimbursement)

@@ -462,4 +462,41 @@ class PayrollReimbursementAndDeductionsTest extends TestCase
         $snapshot = app(PayslipSnapshotService::class)->build($payslip->fresh());
         $this->assertEquals(1000.00, $snapshot['totals']['total_deductions']);
     }
+
+    public function test_reimbursement_placeholder_number_fits_varchar_40_limit_for_mysql_strict_mode(): void
+    {
+        Storage::fake('local');
+
+        $employeeUser = User::factory()->create(['access_level' => 'employee']);
+        Employee::create([
+            'user_id' => $employeeUser->id,
+            'first_name' => 'Strict',
+            'last_name' => 'Mysql',
+            'email' => 'strict-mysql@example.test',
+            'is_active' => true,
+        ]);
+
+        $capturedCreatingNumbers = [];
+        PayrollReimbursement::creating(function (PayrollReimbursement $model) use (&$capturedCreatingNumbers): void {
+            $capturedCreatingNumbers[] = (string) $model->reimbursement_number;
+        });
+
+        try {
+            $response = $this->actingAs($employeeUser)->post(route('payroll.reimbursements.store'), [
+                'title' => 'Headphone purchase',
+                'category' => 'Other',
+                'expense_date' => '2026-12-14',
+                'amount' => 399,
+                'currency_code' => 'INR',
+                'document' => UploadedFile::fake()->create('receipt.pdf', 48, 'application/pdf'),
+            ]);
+
+            $response->assertSessionHasNoErrors();
+            $response->assertRedirect();
+            $this->assertNotEmpty($capturedCreatingNumbers);
+            $this->assertLessThanOrEqual(40, strlen($capturedCreatingNumbers[0]));
+        } finally {
+            PayrollReimbursement::flushEventListeners();
+        }
+    }
 }

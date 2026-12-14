@@ -467,18 +467,18 @@ class AdversarialRegressionTest extends TestCase
         $this->assertSame(['intimation', 'intimation', 'intimation', 'intimation'], $crossReq->wfhDays()->pluck('tier')->all());
 
         // August now has 2 intimated days; September has 2 intimated days.
-        // Slot boundary: applying for 2 more in Aug on day T=2026-08-31 with applied_at = T-1 (2026-08-30) -> rejected
-        Carbon::setTestNow(Carbon::create(2026, 8, 30, 10, 0, 0));
+        // Slot boundary: applying on Friday 2026-08-28 for Monday 2026-08-31 has only 1 working day lead -> rejected
+        Carbon::setTestNow(Carbon::create(2026, 8, 28, 10, 0, 0));
         $this->post(route('work-from-home.requests.store'), [
-            'specific_dates' => ['2026-08-30', '2026-08-31'],
+            'specific_dates' => ['2026-08-31'],
             'description' => 'Too late for slot 3-4',
         ])->assertSessionHasErrors('from_date');
 
-        // Applying on 2026-08-29 (T-2 for 2026-08-31) for 2026-08-31 succeeds as sr_manager_approval
-        Carbon::setTestNow(Carbon::create(2026, 8, 29, 10, 0, 0));
+        // Applying on Thursday 2026-08-27 (2 working days before Monday 2026-08-31: Fri + Mon) succeeds as sr_manager_approval
+        Carbon::setTestNow(Carbon::create(2026, 8, 27, 10, 0, 0));
         $this->post(route('work-from-home.requests.store'), [
             'specific_dates' => ['2026-08-31'],
-            'description' => 'Slot 3 with 2-day lead',
+            'description' => 'Slot 3 with 2-working-day lead',
         ])->assertRedirect();
 
         // Mixed-tier request in October (0 existing -> slots 1, 2, 3 in one request)
@@ -506,41 +506,41 @@ class AdversarialRegressionTest extends TestCase
         $this->actingAs($srManagerUser)->patch(route('work-from-home.approvals.refuse', $mixedReq), ['reason' => 'Busy week']);
         $this->assertSame(0, app(WorkFromHomePolicyService::class)->activeDaysInMonth($employee, '2026-10'));
 
-        // Re-submit mixed-tier request (now slots 1-3 again), test non-direct-report and same-day approval rejection
+        // Re-submit mixed-tier request (now slots 1-3 again, weekdays Mon-Wed), test non-direct-report and same-day approval rejection
         $this->actingAs($employeeUser)->post(route('work-from-home.requests.store'), [
-            'specific_dates' => ['2026-10-10', '2026-10-11', '2026-10-12'],
+            'specific_dates' => ['2026-10-12', '2026-10-13', '2026-10-14'],
             'description' => 'Mixed re-submit',
         ])->assertRedirect();
         $mixed2 = LeaveRequest::where('description', 'Mixed re-submit')->firstOrFail();
 
         $this->actingAs($otherManagerUser)->patch(route('work-from-home.approvals.approve', $mixed2))->assertForbidden();
 
-        // Same-day approval on slot 3's wfh_date (2026-10-12) must be rejected
-        Carbon::setTestNow(Carbon::create(2026, 10, 12, 8, 0, 0));
+        // Same-day approval on slot 3's wfh_date (2026-10-14) must be rejected
+        Carbon::setTestNow(Carbon::create(2026, 10, 14, 8, 0, 0));
         $this->actingAs($srManagerUser)->patch(route('work-from-home.approvals.approve', $mixed2))->assertSessionHasErrors('status');
         $this->assertSame('to_approve', $mixed2->fresh()->status);
 
-        // Prior approval on 2026-10-11 succeeds
-        Carbon::setTestNow(Carbon::create(2026, 10, 11, 18, 0, 0));
+        // Prior approval on 2026-10-13 succeeds
+        Carbon::setTestNow(Carbon::create(2026, 10, 13, 18, 0, 0));
         $this->actingAs($srManagerUser)->patch(route('work-from-home.approvals.approve', $mixed2))->assertSessionHas('status');
         $this->assertSame('approved', $mixed2->fresh()->status);
 
-        // 5 dates in one month rejected (both specific_dates and from_date/to_date range)
-        Carbon::setTestNow(Carbon::create(2026, 11, 1, 9, 0, 0));
+        // 5 weekday dates in one month rejected (both specific_dates and from_date/to_date range)
+        Carbon::setTestNow(Carbon::create(2026, 11, 2, 9, 0, 0));
         $this->actingAs($employeeUser)->post(route('work-from-home.requests.store'), [
-            'specific_dates' => ['2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09'],
+            'specific_dates' => ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12', '2026-11-13'],
             'description' => 'Five dates in November',
         ])->assertSessionHasErrors('from_date');
 
         $this->actingAs($employeeUser)->post(route('work-from-home.requests.store'), [
-            'from_date' => '2026-11-05',
-            'to_date' => '2026-11-09',
+            'from_date' => '2026-11-09',
+            'to_date' => '2026-11-13',
             'description' => 'Five-day range in November',
         ])->assertSessionHasErrors('from_date');
 
         // Duplicate specific_dates deduplicated & draft WFH re-evaluated on submit against latest quota/lead time
         $this->actingAs($employeeUser)->post(route('work-from-home.requests.store'), [
-            'specific_dates' => ['2026-11-20', '2026-11-20', '2026-11-21'],
+            'specific_dates' => ['2026-11-19', '2026-11-19', '2026-11-20'],
             'description' => 'Draft with duplicate date',
             'submit_action' => 'draft',
         ])->assertRedirect();
@@ -554,14 +554,14 @@ class AdversarialRegressionTest extends TestCase
             'description' => 'Take slots 1-2 in Nov',
         ])->assertRedirect();
 
-        // Submitting the draft on 2026-11-19 (only 1 day before 2026-11-20) must be rejected now that it is slots 3-4
-        Carbon::setTestNow(Carbon::create(2026, 11, 19, 10, 0, 0));
+        // Submitting the draft on Wed 2026-11-18 (only 1 working day before Thu 2026-11-19) must be rejected now that it is slots 3-4
+        Carbon::setTestNow(Carbon::create(2026, 11, 18, 10, 0, 0));
         $this->actingAs($employeeUser)->post(route('work-from-home.requests.submit', $draftReq))
             ->assertSessionHasErrors('from_date');
         $this->assertSame('draft', $draftReq->fresh()->status);
 
-        // Submitting on 2026-11-18 (2 days before 2026-11-20) promotes draft to sr_manager_approval
-        Carbon::setTestNow(Carbon::create(2026, 11, 18, 10, 0, 0));
+        // Submitting on Tue 2026-11-17 (2 working days before Thu 2026-11-19) promotes draft to sr_manager_approval
+        Carbon::setTestNow(Carbon::create(2026, 11, 17, 10, 0, 0));
         $this->actingAs($employeeUser)->post(route('work-from-home.requests.submit', $draftReq))
             ->assertSessionHasNoErrors();
         $this->assertSame('to_approve', $draftReq->fresh()->status);

@@ -48,6 +48,17 @@ class WorkFromHomePolicyService
             $dates = array_values(array_unique($dates));
             sort($dates);
 
+            $weekendDates = array_values(array_filter(
+                $dates,
+                fn (string $date): bool => Carbon::parse($date)->isWeekend()
+            ));
+
+            if ($weekendDates !== []) {
+                throw ValidationException::withMessages([
+                    'from_date' => 'Work From Home requests exclude Saturdays and Sundays. Please remove weekend date(s): '.implode(', ', $weekendDates).'.',
+                ]);
+            }
+
             return $dates;
         }
 
@@ -71,7 +82,9 @@ class WorkFromHomePolicyService
         $dates = [];
         $cursor = $start->copy();
         while ($cursor->lte($end)) {
-            $dates[] = $cursor->toDateString();
+            if (! $cursor->isWeekend()) {
+                $dates[] = $cursor->toDateString();
+            }
             $cursor->addDay();
         }
 
@@ -163,10 +176,10 @@ class WorkFromHomePolicyService
                     }
 
                     $targetDate = Carbon::parse($dateStr, $timezone)->startOfDay();
-                    $leadDays = $appliedLocalDay->diffInDays($targetDate, false);
-                    if ($leadDays < self::PRIOR_APPROVAL_LEAD_DAYS) {
+                    $leadWorkingDays = $this->workingDaysBetween($appliedLocalDay, $targetDate);
+                    if ($leadWorkingDays < self::PRIOR_APPROVAL_LEAD_DAYS) {
                         throw ValidationException::withMessages([
-                            'from_date' => "WFH days 3-4 in {$month} require prior Sr. Manager approval at least 2 days before {$dateStr}.",
+                            'from_date' => "WFH days 3-4 in {$month} require prior Sr.Manager approval requested at least 2 working days before {$dateStr}.",
                         ]);
                     }
                 }
@@ -340,6 +353,27 @@ class WorkFromHomePolicyService
             "wfh_excess:{$employee->id}:{$date->toDateString()}",
             $reason ?: "Unapproved excess WFH / office absence on {$date->toDateString()}"
         );
+    }
+
+    public function workingDaysBetween(CarbonInterface $fromDay, CarbonInterface $toDay): int
+    {
+        $start = $fromDay->copy()->startOfDay();
+        $end = $toDay->copy()->startOfDay();
+
+        if ($end->lte($start)) {
+            return 0;
+        }
+
+        $workingDays = 0;
+        $cursor = $start->copy()->addDay();
+        while ($cursor->lte($end)) {
+            if (! $cursor->isWeekend()) {
+                $workingDays++;
+            }
+            $cursor->addDay();
+        }
+
+        return $workingDays;
     }
 
     private function resolveTimezone(Employee $employee): string
