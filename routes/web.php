@@ -48,10 +48,6 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:employee'])->pre
     Route::get('/payslips/{payslip}/download', [EmployeePortalController::class, 'downloadPayslip'])
         ->whereNumber('payslip')
         ->name('payslips.download');
-    Route::get('/timesheets', [EmployeePortalController::class, 'timesheets'])->name('timesheets.index');
-    Route::get('/timesheets/{timesheet}', [EmployeePortalController::class, 'timesheetShow'])
-        ->whereNumber('timesheet')
-        ->name('timesheets.show');
 });
 
 Route::get('/', DashboardController::class)->middleware(['auth', EnsureActiveEmployee::class])->name('dashboard');
