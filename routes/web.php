@@ -48,6 +48,10 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:employee'])->pre
     Route::get('/payslips/{payslip}/download', [EmployeePortalController::class, 'downloadPayslip'])
         ->whereNumber('payslip')
         ->name('payslips.download');
+    Route::get('/timesheets', [EmployeePortalController::class, 'timesheets'])->name('timesheets.index');
+    Route::get('/timesheets/{timesheet}', [EmployeePortalController::class, 'timesheetShow'])
+        ->whereNumber('timesheet')
+        ->name('timesheets.show');
 });
 
 Route::get('/', DashboardController::class)->middleware(['auth', EnsureActiveEmployee::class])->name('dashboard');
@@ -58,6 +62,9 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->
     Route::get('/organization/companies/{company}/edit', [OrganizationController::class, 'editCompany'])->name('organization.companies.edit');
     Route::put('/organization/companies/{company}', [OrganizationController::class, 'updateCompany'])->name('organization.companies.update');
     Route::post('/organization/departments', [OrganizationController::class, 'storeDepartment'])->name('organization.departments.store');
+    Route::get('/organization/departments/{department}/edit', [OrganizationController::class, 'editDepartment'])->name('organization.departments.edit');
+    Route::put('/organization/departments/{department}', [OrganizationController::class, 'updateDepartment'])->name('organization.departments.update');
+    Route::delete('/organization/departments/{department}', [OrganizationController::class, 'destroyDepartment'])->name('organization.departments.destroy');
     Route::post('/organization/job-positions', [OrganizationController::class, 'storeJobPosition'])->name('organization.job-positions.store');
     Route::get('/organization/job-positions/{jobPosition}/edit', [OrganizationController::class, 'editJobPosition'])->name('organization.job-positions.edit');
     Route::put('/organization/job-positions/{jobPosition}', [OrganizationController::class, 'updateJobPosition'])->name('organization.job-positions.update');

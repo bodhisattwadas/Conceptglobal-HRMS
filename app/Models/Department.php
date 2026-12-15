@@ -28,4 +28,24 @@ class Department extends Model
     {
         return $this->hasMany(JobPosition::class);
     }
+
+    public function workInformation(): HasMany
+    {
+        return $this->hasMany(EmployeeWorkInformation::class);
+    }
+
+    public function contracts(): HasMany
+    {
+        return $this->hasMany(PayrollContract::class);
+    }
+
+    public function loans(): HasMany
+    {
+        return $this->hasMany(EmployeeLoan::class);
+    }
+
+    public function timesheets(): HasMany
+    {
+        return $this->hasMany(Timesheet::class);
+    }
 }

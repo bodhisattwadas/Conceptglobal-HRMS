@@ -51,7 +51,9 @@ class HrAdministrationController extends Controller
                         ->count('employee_id');
 
                 return [
+                    'id' => $department->id,
                     'name' => $department->name,
+                    'is_active' => $department->is_active,
                     'employees' => $employees,
                     'time_off' => $timeOff,
                     'allocation' => 0,

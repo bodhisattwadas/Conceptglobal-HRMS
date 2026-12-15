@@ -320,7 +320,7 @@ class EmployeeController extends Controller
         $employee->load('workInformation', 'bankDetail', 'user');
 
         return view('employees.edit', [
-            ...$this->formData(),
+            ...$this->formData($employee),
             'employee' => $employee,
             'modulePermissions' => $employee->user?->module_permissions ?? [],
         ]);
@@ -416,11 +416,22 @@ class EmployeeController extends Controller
         return back()->with('status', 'Employee restored.');
     }
 
-    private function formData(): array
+    private function formData(?Employee $employee = null): array
     {
+        $assignedDepartmentId = $employee?->workInformation?->department_id;
+
         return [
             'companies' => Company::active()->orderBy('name')->get(),
-            'departments' => Department::active()->orderBy('name')->get(),
+            'departments' => Department::query()
+                ->where(function ($query) use ($assignedDepartmentId): void {
+                    $query->where('is_active', true);
+
+                    if ($assignedDepartmentId) {
+                        $query->orWhere('id', $assignedDepartmentId);
+                    }
+                })
+                ->orderBy('name')
+                ->get(),
             'jobPositions' => JobPosition::active()->orderBy('name')->get(),
             'managers' => Employee::where('is_active', true)->orderBy('first_name')->get(),
             'documentTypes' => $this->documentTypes(),

@@ -137,7 +137,7 @@
                 <select name="department_id" class="form-select">
                     <option value="">Select department</option>
                     @foreach ($departments as $department)
-                        <option value="{{ $department->id }}" @selected((int) old('department_id', $work->department_id ?? 0) === $department->id)>{{ $department->name }}</option>
+                        <option value="{{ $department->id }}" @selected((int) old('department_id', $work->department_id ?? 0) === $department->id)>{{ $department->name }}{{ $department->is_active ? '' : ' (Inactive)' }}</option>
                     @endforeach
                 </select>
             </div>
