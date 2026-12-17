@@ -182,10 +182,14 @@ class LoanController extends Controller
         $employees = $canManageLoans
             ? Employee::with('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')->orderBy('first_name')->get()
             : collect([$user->employee->loadMissing('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')]);
+        $ownCompanyId = $user?->employee?->workInformation?->company_id;
+        $companies = $canManageLoans
+            ? Company::orderBy('name')->get()
+            : ($ownCompanyId ? Company::whereKey($ownCompanyId)->orderBy('name')->get() : collect());
 
         return view('loans.create', [
             'employees' => $employees,
-            'companies' => Company::orderBy('name')->get(),
+            'companies' => $companies,
             'defaultCurrencyCode' => $this->loanSettings()->default_currency_code ?: 'INR',
             'employeeMeta' => $employees->mapWithKeys(fn (Employee $employee) => [
                 $employee->id => [
@@ -222,11 +226,15 @@ class LoanController extends Controller
         $employees = $canManageLoans
             ? Employee::with('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')->orderBy('first_name')->get()
             : collect([$user->employee->loadMissing('workInformation.department', 'workInformation.jobPosition', 'workInformation.company')]);
+        $ownCompanyId = $user?->employee?->workInformation?->company_id;
+        $companies = $canManageLoans
+            ? Company::orderBy('name')->get()
+            : ($ownCompanyId ? Company::whereKey($ownCompanyId)->orderBy('name')->get() : collect());
         $loan->load('installments');
 
         return view('loans.create', [
             'employees' => $employees,
-            'companies' => Company::orderBy('name')->get(),
+            'companies' => $companies,
             'defaultCurrencyCode' => $this->loanSettings()->default_currency_code ?: 'INR',
             'employeeMeta' => $employees->mapWithKeys(fn (Employee $employee) => [
                 $employee->id => [
@@ -251,7 +259,11 @@ class LoanController extends Controller
         }
 
         if (! $canManageLoans) {
-            $request->merge(['employee_id' => $user->employee->id]);
+            $ownEmployee = $user->employee->loadMissing('workInformation');
+            $request->merge([
+                'employee_id' => $ownEmployee->id,
+                'company_id' => $ownEmployee->workInformation?->company_id,
+            ]);
         }
 
         $data = $this->validateLoan($request);
@@ -260,6 +272,9 @@ class LoanController extends Controller
         $employee = $canManageLoans
             ? Employee::with('workInformation')->findOrFail($data['employee_id'])
             : $user->employee->loadMissing('workInformation');
+        $companyId = $canManageLoans
+            ? ($data['company_id'] ?? $employee->workInformation?->company_id)
+            : $employee->workInformation?->company_id;
         $action = $request->string('action', 'draft')->toString();
 
         $now = $this->businessNow();
@@ -268,7 +283,7 @@ class LoanController extends Controller
             'employee_id' => $employee->id,
             'department_id' => $employee->workInformation?->department_id,
             'job_position_id' => $employee->workInformation?->job_position_id,
-            'company_id' => $data['company_id'] ?? $employee->workInformation?->company_id,
+            'company_id' => $companyId,
             'request_date' => $data['request_date'],
             'loan_amount' => $data['loan_amount'],
             'number_of_installments' => $data['number_of_installments'],
@@ -304,6 +319,7 @@ class LoanController extends Controller
             'loanSettings' => $this->loanSettings(),
             'loan' => $loan,
             'canManageLoans' => $this->canManagePayrollLoans(auth()->user()),
+            'isPayrollAdmin' => $this->isPayrollAdmin(auth()->user()),
         ]);
     }
 
@@ -318,6 +334,7 @@ class LoanController extends Controller
         $pdf = Pdf::loadView('loans.loan-report-pdf', [
             'loan' => $loan,
             'generatedAt' => $this->businessNow(),
+            'isPayrollAdmin' => $this->isPayrollAdmin(auth()->user()),
         ])->setPaper('a4');
 
         return $pdf->download($filename);
@@ -343,7 +360,11 @@ class LoanController extends Controller
         }
 
         if (! $canManageLoans) {
-            $request->merge(['employee_id' => $user->employee->id]);
+            $ownEmployee = $user->employee->loadMissing('workInformation');
+            $request->merge([
+                'employee_id' => $ownEmployee->id,
+                'company_id' => $ownEmployee->workInformation?->company_id,
+            ]);
         }
 
         $data = $this->validateLoan($request);
@@ -352,6 +373,9 @@ class LoanController extends Controller
         $employee = $canManageLoans
             ? Employee::with('workInformation')->findOrFail($data['employee_id'])
             : $user->employee->loadMissing('workInformation');
+        $companyId = $canManageLoans
+            ? ($data['company_id'] ?? $employee->workInformation?->company_id)
+            : $employee->workInformation?->company_id;
         $action = $request->string('action', 'draft')->toString();
 
         $now = $this->businessNow();
@@ -359,7 +383,7 @@ class LoanController extends Controller
             'employee_id' => $employee->id,
             'department_id' => $employee->workInformation?->department_id,
             'job_position_id' => $employee->workInformation?->job_position_id,
-            'company_id' => $data['company_id'] ?? $employee->workInformation?->company_id,
+            'company_id' => $companyId,
             'request_date' => $data['request_date'],
             'loan_amount' => $data['loan_amount'],
             'number_of_installments' => $data['number_of_installments'],

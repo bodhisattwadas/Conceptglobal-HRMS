@@ -285,6 +285,7 @@ class PayrollDemoSeeder extends Seeder
         $incentive = ($index + 1) * 2500;
 
         return [
+            'basic' => $basic,
             'phone' => '98765'.str_pad((string) ($index + 10000), 5, '0', STR_PAD_LEFT),
             'gender' => $index % 2 === 0 ? 'Female' : 'Male',
             'date_of_birth' => now()->subYears(24 + ($index % 16))->subMonths($index)->format('Y-m-d'),
@@ -325,6 +326,7 @@ class PayrollDemoSeeder extends Seeder
             'payroll_ytd_earnings' => $profile['ytd_earnings'],
             'payroll_ytd_deductions' => $profile['ytd_deductions'],
             'salary_structure_reference' => 'EYO-STD',
+            'basic_salary' => $profile['basic'],
         ];
     }
 }

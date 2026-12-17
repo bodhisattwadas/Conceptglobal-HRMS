@@ -17,7 +17,7 @@
             ['Contracts', 'bi-file-earmark-text', route('payroll.contracts.index')],
             ['Time Off', 'bi-calendar2-week', route('leaves.requests')],
             ['Documents', 'bi-folder2-open', route('employees.documents.create', $employee)],
-            ['Payslips', 'bi-receipt', route('payroll.batches.index')],
+            ['Payslips', 'bi-receipt', route('payroll.payslips.index', ['employee_id' => $employee->id])],
             ['Timesheets', 'bi-clock-history', route('employees.timesheets.index', $employee)],
             ['Loans / Advance against Salary', 'bi-bank', route('loans.index')],
         ] as [$label, $icon, $url])
@@ -427,6 +427,11 @@
     </div>
     <div class="tab-pane fade" id="payroll-info">
         <div class="row g-3">
+            <div class="col-md-4">
+                <label class="form-label">Basic Salary</label>
+                <input name="basic_salary" type="number" step="0.01" min="0" value="{{ old('basic_salary', $payrollInfo['basic_salary'] ?? '') }}" class="form-control" placeholder="e.g. 25000.00">
+                <div class="form-text">Monthly basic salary included on the employee's salary slip.</div>
+            </div>
             <div class="col-md-4">
                 <label class="form-label">Employee Category</label>
                 @php($employeeCategory = old('employee_category', $payrollInfo['employee_category'] ?? ''))

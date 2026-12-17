@@ -129,16 +129,16 @@
     <table class="report">
         <tbody>
             @if($loan->submitted_at)
-                <tr><th>Submitted</th><td>{{ $loan->submitted_by }} on {{ $loan->submitted_at->format('d/m/Y H:i') }} (IP: {{ $loan->submitted_ip }})</td></tr>
+                <tr><th>Submitted</th><td>{{ $loan->submitted_by }} on {{ $loan->submitted_at->format('d/m/Y H:i') }}@if($isPayrollAdmin ?? false) (IP: {{ $loan->submitted_ip }})@endif</td></tr>
             @endif
             @if($loan->approved_at)
-                <tr><th>Approved</th><td>{{ $loan->approved_by }} on {{ $loan->approved_at->format('d/m/Y H:i') }} (IP: {{ $loan->approved_ip }})</td></tr>
+                <tr><th>Approved</th><td>{{ $loan->approved_by }} on {{ $loan->approved_at->format('d/m/Y H:i') }}@if($isPayrollAdmin ?? false) (IP: {{ $loan->approved_ip }})@endif</td></tr>
             @endif
             @if($loan->refused_at)
-                <tr><th>Refused</th><td>{{ $loan->refused_by }} on {{ $loan->refused_at->format('d/m/Y H:i') }} (IP: {{ $loan->refused_ip }})</td></tr>
+                <tr><th>Refused</th><td>{{ $loan->refused_by }} on {{ $loan->refused_at->format('d/m/Y H:i') }}@if($isPayrollAdmin ?? false) (IP: {{ $loan->refused_ip }})@endif</td></tr>
             @endif
             @if($loan->cancelled_at)
-                <tr><th>Cancelled</th><td>{{ $loan->cancelled_by }} on {{ $loan->cancelled_at->format('d/m/Y H:i') }} (IP: {{ $loan->cancelled_ip }})</td></tr>
+                <tr><th>Cancelled</th><td>{{ $loan->cancelled_by }} on {{ $loan->cancelled_at->format('d/m/Y H:i') }}@if($isPayrollAdmin ?? false) (IP: {{ $loan->cancelled_ip }})@endif</td></tr>
             @endif
             @if(!$loan->submitted_at && !$loan->approved_at && !$loan->refused_at && !$loan->cancelled_at)
                 <tr><td class="muted">No audit events yet.</td></tr>

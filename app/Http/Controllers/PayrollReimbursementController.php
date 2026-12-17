@@ -206,6 +206,7 @@ class PayrollReimbursementController extends Controller
             'reimbursement' => $reimbursement,
             'canApprove' => $this->canApproveReimbursement($user, $reimbursement),
             'canMarkPaid' => $this->canManagePayroll($user),
+            'isPayrollAdmin' => $this->isPayrollAdmin($user),
         ]);
     }
 
@@ -402,7 +403,7 @@ class PayrollReimbursementController extends Controller
 
     private function isReportingManagerOf(?User $user, ?Employee $employee): bool
     {
-        if (! $user?->employee || ! $employee) {
+        if (! $user?->employee || ! $employee || (int) $employee->id === (int) $user->employee->id) {
             return false;
         }
 
@@ -426,6 +427,18 @@ class PayrollReimbursementController extends Controller
 
     private function canApproveReimbursement(?User $user, PayrollReimbursement $reimbursement): bool
     {
+        if (! $user) {
+            return false;
+        }
+
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        if ($user->employee && (int) $reimbursement->employee_id === (int) $user->employee->id) {
+            return false;
+        }
+
         if ($this->canManagePayroll($user)) {
             return true;
         }

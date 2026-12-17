@@ -214,6 +214,7 @@ class EmployeeDatabaseTest extends TestCase
             'permanent_address' => 'Permanent payslip address',
             'employee_category' => 'Consultant',
             'salary_structure_reference' => 'DEMO-STD',
+            'basic_salary' => '28500.50',
             'annual_leave_days' => 6,
         ])->assertRedirect(route('employees.index'));
 
@@ -229,8 +230,19 @@ class EmployeeDatabaseTest extends TestCase
         $this->assertSame('Permanent payslip address', $info['permanent_address']);
         $this->assertSame('Consultant', $info['employee_category']);
         $this->assertSame('DEMO-STD', $info['salary_structure_reference']);
+        $this->assertEquals(28500.50, $info['basic_salary']);
         $this->assertSame(6, (int) $info['annual_leave_days']);
         $this->assertSame(['Total Paid Days' => 28], $info['payroll_attendance']);
+
+        // Clearing basic_salary removes the stored override instead of keeping stale data.
+        $this->put(route('employees.update', $employee), [
+            'first_name' => 'Payroll',
+            'last_name' => 'Details',
+            'email' => 'payroll-details@example.test',
+            'basic_salary' => '',
+        ])->assertRedirect(route('employees.index'));
+
+        $this->assertArrayNotHasKey('basic_salary', $employee->fresh()->additional_info ?? []);
     }
 
     public function test_employee_can_be_deleted_by_admin(): void
@@ -261,5 +273,34 @@ class EmployeeDatabaseTest extends TestCase
         $this->assertDatabaseMissing('users', ['id' => $user->id]);
         Storage::disk('public')->assertMissing('employees/Delete-Me-99/cv/cv.pdf');
         Storage::disk('public')->assertMissing('employees/Delete-Me-99/related-documents/doc.pdf');
+    }
+
+    public function test_dashboard_recent_employees_displays_company_email_when_available(): void
+    {
+        $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
+
+        $employeeWithWorkEmail = Employee::create([
+            'first_name' => 'Srijit',
+            'last_name' => 'Ganguly',
+            'email' => 'srijit.personal@gmail.com',
+            'is_active' => true,
+        ]);
+        $employeeWithWorkEmail->workInformation()->create([
+            'email' => 'srijit@conceptglobal.com',
+            'is_active' => true,
+        ]);
+
+        Employee::create([
+            'first_name' => 'Fallback',
+            'last_name' => 'User',
+            'email' => 'fallback.user@example.test',
+            'is_active' => true,
+        ]);
+
+        $this->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('srijit@conceptglobal.com')
+            ->assertDontSee('srijit.personal@gmail.com')
+            ->assertSee('fallback.user@example.test');
     }
 }

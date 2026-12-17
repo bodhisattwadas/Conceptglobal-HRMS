@@ -13,6 +13,7 @@ use App\Http\Controllers\MasterSettingController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\PayrollController;
 use App\Http\Controllers\PayrollDeductionController;
+use App\Http\Controllers\PayrollPayslipController;
 use App\Http\Controllers\PayrollReimbursementController;
 use App\Http\Controllers\ProjectTaskController;
 use App\Http\Controllers\TimesheetController;
@@ -45,9 +46,16 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:employee'])->pre
         ->whereNumber('documentIndex')
         ->name('documents.download');
     Route::get('/payslips', [EmployeePortalController::class, 'payslips'])->name('payslips.index');
+    Route::get('/payslips/{payslip}', [EmployeePortalController::class, 'showPayslip'])
+        ->whereNumber('payslip')
+        ->name('payslips.show');
     Route::get('/payslips/{payslip}/download', [EmployeePortalController::class, 'downloadPayslip'])
         ->whereNumber('payslip')
         ->name('payslips.download');
+    Route::get('/timesheets', [EmployeePortalController::class, 'timesheets'])->name('timesheets.index');
+    Route::get('/timesheets/{timesheet}', [EmployeePortalController::class, 'timesheetShow'])
+        ->whereNumber('timesheet')
+        ->name('timesheets.show');
 });
 
 Route::get('/', DashboardController::class)->middleware(['auth', EnsureActiveEmployee::class])->name('dashboard');
@@ -138,15 +146,31 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->
         Route::post('/salary-rules', [PayrollController::class, 'storeRule'])->name('rules.store');
         Route::get('/salary-rules/{rule}/edit', [PayrollController::class, 'editRule'])->name('rules.edit');
         Route::put('/salary-rules/{rule}', [PayrollController::class, 'updateRule'])->name('rules.update');
+        Route::get('/payslips', [PayrollPayslipController::class, 'index'])->name('payslips.index');
+        Route::get('/payslips/create', [PayrollPayslipController::class, 'create'])->name('payslips.create');
+        Route::post('/payslips', [PayrollPayslipController::class, 'store'])->name('payslips.store');
+        Route::post('/payslips/bulk-delete', [PayrollPayslipController::class, 'bulkDelete'])->name('payslips.bulk-delete');
+        Route::get('/payslips/{payslip}', [PayrollPayslipController::class, 'show'])->whereNumber('payslip')->name('payslips.show');
+        Route::get('/payslips/{payslip}/edit', [PayrollPayslipController::class, 'edit'])->whereNumber('payslip')->name('payslips.edit');
+        Route::put('/payslips/{payslip}', [PayrollPayslipController::class, 'update'])->whereNumber('payslip')->name('payslips.update');
+        Route::delete('/payslips/{payslip}', [PayrollPayslipController::class, 'destroy'])->whereNumber('payslip')->name('payslips.destroy');
+        Route::post('/payslips/{payslip}/compute', [PayrollPayslipController::class, 'compute'])->whereNumber('payslip')->name('payslips.compute');
+        Route::post('/payslips/{payslip}/approve', [PayrollPayslipController::class, 'approve'])->whereNumber('payslip')->name('payslips.approve');
+        Route::post('/payslips/{payslip}/close', [PayrollPayslipController::class, 'close'])->whereNumber('payslip')->name('payslips.close');
+        Route::get('/payslips/{payslip}/download', [PayrollController::class, 'downloadPayslip'])->whereNumber('payslip')->name('payslips.download');
+
         Route::get('/payslip-batches', [PayrollController::class, 'batches'])->name('batches.index');
         Route::get('/payslip-batches/create', [PayrollController::class, 'createBatch'])->name('batches.create');
         Route::post('/payslip-batches', [PayrollController::class, 'storeBatch'])->name('batches.store');
+        Route::post('/payslip-batches/bulk-delete', [PayrollController::class, 'bulkDeleteBatches'])->name('batches.bulk-delete');
         Route::get('/salary-rules/{rule}', [PayrollController::class, 'rule'])->name('rules.show');
-        Route::get('/payslip-batches/{batch}', [PayrollController::class, 'batch'])->name('batches.show');
-        Route::post('/payslip-batches/{batch}/compute', [PayrollController::class, 'computeBatch'])->name('batches.compute');
-        Route::post('/payslip-batches/{batch}/approve', [PayrollController::class, 'approveBatch'])->name('batches.approve');
-        Route::post('/payslip-batches/{batch}/close', [PayrollController::class, 'closeBatch'])->name('batches.close');
-        Route::get('/payslips/{payslip}/download', [PayrollController::class, 'downloadPayslip'])->name('payslips.download');
+        Route::get('/payslip-batches/{batch}', [PayrollController::class, 'batch'])->whereNumber('batch')->name('batches.show');
+        Route::get('/payslip-batches/{batch}/edit', [PayrollController::class, 'editBatch'])->whereNumber('batch')->name('batches.edit');
+        Route::put('/payslip-batches/{batch}', [PayrollController::class, 'updateBatch'])->whereNumber('batch')->name('batches.update');
+        Route::delete('/payslip-batches/{batch}', [PayrollController::class, 'destroyBatch'])->whereNumber('batch')->name('batches.destroy');
+        Route::post('/payslip-batches/{batch}/compute', [PayrollController::class, 'computeBatch'])->whereNumber('batch')->name('batches.compute');
+        Route::post('/payslip-batches/{batch}/approve', [PayrollController::class, 'approveBatch'])->whereNumber('batch')->name('batches.approve');
+        Route::post('/payslip-batches/{batch}/close', [PayrollController::class, 'closeBatch'])->whereNumber('batch')->name('batches.close');
         Route::get('/contracts/{contract}', [PayrollController::class, 'contract'])->name('contracts.show');
         Route::get('/contribution-registers', [PayrollController::class, 'registers'])->name('registers.index');
         Route::post('/contribution-registers', [PayrollController::class, 'storeRegister'])->name('registers.store');

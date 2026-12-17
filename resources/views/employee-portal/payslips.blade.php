@@ -44,10 +44,16 @@
                         <td class="text-end">{{ number_format((float) $payslip->total_deductions, 2) }}</td>
                         <td class="text-end fw-semibold">{{ number_format((float) $payslip->net_pay, 2) }}</td>
                         <td class="text-end">
-                            <a href="{{ route('employee.payslips.download', $payslip) }}" class="btn btn-sm btn-outline-primary">
-                                <i class="bi bi-download"></i>
-                                Download PDF
-                            </a>
+                            <div class="d-inline-flex gap-1">
+                                <a href="{{ route('employee.payslips.show', $payslip) }}" class="btn btn-sm btn-outline-secondary">
+                                    <i class="bi bi-eye"></i>
+                                    View
+                                </a>
+                                <a href="{{ route('employee.payslips.download', $payslip) }}" class="btn btn-sm btn-outline-primary">
+                                    <i class="bi bi-download"></i>
+                                    Download PDF
+                                </a>
+                            </div>
                         </td>
                     </tr>
                 @empty

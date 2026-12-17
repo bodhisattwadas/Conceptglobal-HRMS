@@ -7,7 +7,7 @@
         <a href="{{ route('payroll.contracts.create') }}" class="btn btn-oh">Create</a>
     </div>
     <table class="loan-table">
-        <thead><tr><th>Contract</th><th>Employee</th><th>Department</th><th>Job Position</th><th>Status</th></tr></thead>
+        <thead><tr><th>Contract</th><th>Employee</th><th>Department</th><th>Job Position</th><th>Basic Salary</th><th>Status</th></tr></thead>
         <tbody>
         @foreach($contracts as $c)
             <tr>
@@ -15,6 +15,7 @@
                 <td>{{ $c->employee?->full_name }}</td>
                 <td>{{ $c->department?->name }}</td>
                 <td>{{ $c->jobPosition?->name }}</td>
+                <td>{{ $c->basic_salary !== null ? number_format((float) $c->basic_salary, 2) : '-' }}</td>
                 <td>{{ ucfirst($c->state) }}</td>
             </tr>
         @endforeach

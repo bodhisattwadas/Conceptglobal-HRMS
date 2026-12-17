@@ -98,6 +98,7 @@
                             <div class="odoo-form-line"><b>Joining Date</b><span>{{ $employee->workInformation?->date_joining?->format('m/d/Y') ?? '-' }}</span></div>
                             <div class="odoo-form-line"><b>Access Role</b><span>{{ $employee->user?->access_level ?? '-' }}</span></div>
                             <div class="odoo-form-line"><b>Annual Paid Leaves</b><span>@if(array_key_exists('annual_leave_days', $employee->additional_info ?? [])) {{ number_format((float) $employee->additional_info['annual_leave_days'], 2) }} @else Default leave policy @endif</span></div>
+                            <div class="odoo-form-line"><b>Basic Salary</b><span>@if(isset($employee->additional_info['basic_salary']) && $employee->additional_info['basic_salary'] !== '') {{ number_format((float) $employee->additional_info['basic_salary'], 2) }} @else - @endif</span></div>
                         </div>
                         <div class="tab-pane fade" id="documents">
                             <div class="odoo-section-title">Files</div>

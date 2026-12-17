@@ -35,8 +35,8 @@ class LeavePolicyTest extends TestCase
         $this->post(route('leaves.requests.store'), [
             'employee_id' => $employee->id,
             'leave_type_id' => $type->id,
-            'from_date' => '2026-02-01',
-            'to_date' => '2026-02-03',
+            'from_date' => '2026-02-02',
+            'to_date' => '2026-02-04',
         ])->assertInvalid('from_date');
     }
 
@@ -73,6 +73,7 @@ class LeavePolicyTest extends TestCase
 
         $this->getJson(route('leaves.approvals'))->assertForbidden();
     }
+
     public function test_time_off_type_can_be_updated_and_deleted(): void
     {
         $this->actingAs(User::factory()->create(['access_level' => 'super_admin']));
@@ -121,5 +122,72 @@ class LeavePolicyTest extends TestCase
             ->assertSessionHasErrors('type');
 
         $this->assertDatabaseHas('leave_types', ['id' => $type->id]);
-    }}
+    }
 
+    public function test_leave_application_blocks_weekends_in_calendar_and_counts_only_working_days(): void
+    {
+        $employeeUser = User::factory()->create(['access_level' => 'employee']);
+        $employee = Employee::create([
+            'user_id' => $employeeUser->id,
+            'first_name' => 'Weekday',
+            'last_name' => 'Applicant',
+            'email' => 'weekday-applicant@example.test',
+            'is_active' => true,
+        ]);
+        LeaveSetting::create(['annual_leave_days' => 12, 'approval_required' => true]);
+        $type = LeaveType::create(['name' => 'Paid Time Off', 'is_paid' => true, 'default_days' => 12]);
+
+        $this->actingAs($employeeUser);
+
+        $this->get(route('leaves.requests.create'))
+            ->assertOk()
+            ->assertSee('Saturdays and Sundays are excluded from leave requests.')
+            ->assertSee('flatpickr')
+            ->assertSee('disableWeekends');
+
+        // Saturday only -> rejected
+        $this->post(route('leaves.requests.store'), [
+            'leave_type_id' => $type->id,
+            'from_date' => '2026-12-19',
+            'to_date' => '2026-12-19',
+            'description' => 'Saturday leave attempt',
+        ])->assertInvalid('from_date');
+
+        // Sunday only -> rejected
+        $this->post(route('leaves.requests.store'), [
+            'leave_type_id' => $type->id,
+            'from_date' => '2026-12-20',
+            'to_date' => '2026-12-20',
+            'description' => 'Sunday leave attempt',
+        ])->assertInvalid('from_date');
+
+        // Saturday to Sunday -> rejected on both from_date and to_date
+        $this->post(route('leaves.requests.store'), [
+            'leave_type_id' => $type->id,
+            'from_date' => '2026-12-19',
+            'to_date' => '2026-12-20',
+            'description' => 'Weekend range attempt',
+        ])->assertInvalid(['from_date', 'to_date']);
+
+        // Friday to Sunday -> rejected on to_date
+        $this->post(route('leaves.requests.store'), [
+            'leave_type_id' => $type->id,
+            'from_date' => '2026-12-18',
+            'to_date' => '2026-12-20',
+            'description' => 'Ending on Sunday attempt',
+        ])->assertInvalid('to_date');
+
+        // Friday Dec 18 to Monday Dec 21 -> allowed, excludes Sat/Sun -> 2 working days (16 hours)
+        $response = $this->post(route('leaves.requests.store'), [
+            'leave_type_id' => $type->id,
+            'from_date' => '2026-12-18',
+            'to_date' => '2026-12-21',
+            'description' => 'Long weekend leave',
+        ]);
+
+        $leave = LeaveRequest::where('employee_id', $employee->id)->firstOrFail();
+        $response->assertRedirect(route('leaves.requests.show', $leave));
+        $this->assertEquals(2.0, (float) $leave->duration_days);
+        $this->assertEquals(16.0, (float) $leave->duration_hours);
+    }
+}

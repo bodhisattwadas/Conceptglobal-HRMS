@@ -97,7 +97,7 @@ class DesktopTimesheetController extends Controller
 
     public function timesheets(Request $request): JsonResponse
     {
-        [, $employee] = $this->authenticatedEmployee($request);
+        [$user, $employee] = $this->authenticatedEmployee($request);
 
         $filters = $request->validate([
             'from_date' => ['nullable', 'date'],
@@ -125,7 +125,7 @@ class DesktopTimesheetController extends Controller
 
         return response()->json([
             'timesheets' => $paginator->getCollection()
-                ->map(fn (Timesheet $timesheet): array => $this->timesheetPayload($timesheet))
+                ->map(fn (Timesheet $timesheet): array => $this->timesheetPayload($timesheet, $user))
                 ->values()
                 ->all(),
             'meta' => [
@@ -139,7 +139,7 @@ class DesktopTimesheetController extends Controller
 
     public function storeTimesheet(Request $request, TimesheetProgressService $progress): JsonResponse
     {
-        [, $employee] = $this->authenticatedEmployee($request);
+        [$user, $employee] = $this->authenticatedEmployee($request);
 
         $data = $request->validate([
             'id' => ['nullable', 'integer', 'exists:timesheets,id'],
@@ -282,7 +282,7 @@ class DesktopTimesheetController extends Controller
         }
 
         return response()->json([
-            'timesheet' => $this->timesheetPayload($timesheet->load('project', 'task')),
+            'timesheet' => $this->timesheetPayload($timesheet->load('project', 'task'), $user),
         ], $timesheet->wasRecentlyCreated ? 201 : 200);
     }
 
@@ -382,8 +382,10 @@ class DesktopTimesheetController extends Controller
         ];
     }
 
-    private function timesheetPayload(Timesheet $timesheet): array
+    private function timesheetPayload(Timesheet $timesheet, ?User $user = null): array
     {
+        $isSuperAdmin = $user?->isSuperAdmin() ?? $timesheet->employee?->user?->isSuperAdmin() ?? false;
+
         return [
             'id' => $timesheet->id,
             'desktop_uuid' => $timesheet->desktop_uuid,
@@ -407,7 +409,9 @@ class DesktopTimesheetController extends Controller
             'source' => $timesheet->source,
             'desktop_submitted_machine_ip' => $timesheet->desktop_submitted_machine_ip,
             'desktop_submitted_machine_mac' => $timesheet->desktop_submitted_machine_mac,
-            'web_url' => route('timesheets.show', $timesheet),
+            'web_url' => $isSuperAdmin
+                ? route('timesheets.show', $timesheet)
+                : route('employee.timesheets.show', $timesheet),
         ];
     }
 

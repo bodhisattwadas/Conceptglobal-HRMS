@@ -79,7 +79,7 @@
                             <tr>
                                 <td>
                                     <div class="fw-semibold">{{ $employee->full_name }}</div>
-                                    <div class="small text-secondary">{{ $employee->email }}</div>
+                                    <div class="small text-secondary">{{ $employee->workInformation?->email ?: $employee->email }}</div>
                                 </td>
                                 <td>{{ $employee->workInformation?->company?->name ?? '-' }}</td>
                                 <td>{{ $employee->workInformation?->department?->name ?? '-' }}</td>

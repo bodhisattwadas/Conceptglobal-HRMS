@@ -10,12 +10,16 @@ class PayrollContract extends Model
     protected $fillable = [
         'employee_id','department_id','job_position_id','contract_name','start_date','end_date',
         'notice_period_days','employee_category','salary_structure','salary_structure_type',
-        'working_schedule','hr_responsible','state','notes',
+        'basic_salary','working_schedule','hr_responsible','state','notes',
     ];
 
     protected function casts(): array
     {
-        return ['start_date' => 'date', 'end_date' => 'date'];
+        return [
+            'start_date' => 'date',
+            'end_date' => 'date',
+            'basic_salary' => 'decimal:2',
+        ];
     }
 
     public function employee(): BelongsTo { return $this->belongsTo(Employee::class); }

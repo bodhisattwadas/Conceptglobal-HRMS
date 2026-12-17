@@ -154,8 +154,8 @@
             <div class="wfh-audit">
                 @if($request->requested_at)<div>Requested on {{ $request->requested_at->format('d/m/Y H:i') }}</div>@endif
                 @if($request->intimated_at)<div>Intimated to {{ $request->intimatedTo?->full_name ?? 'Sr. Manager' }} on {{ $request->intimated_at->format('d/m/Y H:i') }}</div>@endif
-                @if($request->approved_at)<div>Approved by {{ $request->approved_by }} on {{ $request->approved_at->format('d/m/Y H:i') }} (IP: {{ $request->approved_ip }})</div>@endif
-                @if($request->refused_at)<div>Refused by {{ $request->refused_by }} on {{ $request->refused_at->format('d/m/Y H:i') }} (IP: {{ $request->refused_ip }})</div>@endif
+                @if($request->approved_at)<div>Approved by {{ $request->approved_by }} on {{ $request->approved_at->format('d/m/Y H:i') }}@if($canManage) (IP: {{ $request->approved_ip }})@endif</div>@endif
+                @if($request->refused_at)<div>Refused by {{ $request->refused_by }} on {{ $request->refused_at->format('d/m/Y H:i') }}@if($canManage) (IP: {{ $request->refused_ip }})@endif</div>@endif
                 @foreach($request->workFromHomeStatusLogs as $log)
                     <div>{{ $log->created_at->format('d/m/Y H:i') }} — {{ $log->user?->name ?? 'System' }} changed {{ $log->from_status ?? 'new' }} to {{ $log->to_status }}@if($log->reason): {{ $log->reason }}@endif</div>
                 @endforeach

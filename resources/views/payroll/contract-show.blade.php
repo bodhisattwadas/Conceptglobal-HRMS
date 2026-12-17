@@ -12,6 +12,7 @@
                 <label>Contract End Date</label><span>{{ $contract->end_date?->format('d/m/Y') }}</span>
                 <label>Notice Period</label><span>{{ $contract->notice_period_days }} days</span>
                 <label>Salary Structure Type</label><span>{{ $contract->salary_structure_type }}</span>
+                <label>Basic Salary</label><span>{{ $contract->basic_salary !== null ? number_format((float) $contract->basic_salary, 2) : '-' }}</span>
                 <label>Working Schedule</label><span>{{ $contract->working_schedule }}</span>
             </div>
             <div class="loan-fields readonly">

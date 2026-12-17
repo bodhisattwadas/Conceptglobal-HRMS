@@ -14,7 +14,7 @@ class DashboardController extends Controller
 {
     public function __invoke(Request $request): View|RedirectResponse
     {
-        if ($request->user()?->isEmployee()) {
+        if (! $request->user()?->isSuperAdmin()) {
             return redirect()->route('employee.dashboard');
         }
 

@@ -520,6 +520,7 @@ class EmployeeController extends Controller
             'permanent_address' => ['nullable', 'string'],
             'employee_category' => ['nullable', 'string', 'max:80'],
             'salary_structure_reference' => ['nullable', 'string', 'max:40'],
+            'basic_salary' => ['nullable', 'numeric', 'min:0'],
             'annual_leave_days' => ['nullable', 'numeric', 'min:0', 'max:365'],
             'access_level' => ['nullable', 'in:employee,super_admin'],
             'login_password' => ['nullable', 'string', 'min:8', 'confirmed'],
@@ -540,6 +541,14 @@ class EmployeeController extends Controller
             'salary_structure_reference' => $data['salary_structure_reference'] ?? null,
             'annual_leave_days' => $data['annual_leave_days'] ?? null,
         ], fn ($value) => $value !== null));
+
+        if ($request->exists('basic_salary')) {
+            if ($data['basic_salary'] === null || $data['basic_salary'] === '') {
+                unset($additionalInfo['basic_salary']);
+            } else {
+                $additionalInfo['basic_salary'] = round((float) $data['basic_salary'], 2);
+            }
+        }
 
         return [
             'employee' => [

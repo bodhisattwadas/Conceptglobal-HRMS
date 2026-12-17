@@ -4,7 +4,22 @@
     @include('work-from-home._nav')
 
     @php
-        $selectedEmployeeId = (int) old('employee_id', $requestModel->employee_id);
+        $wfhUser = auth()->user();
+        $wfhAccess = app(\App\Services\WorkFromHomeAccessService::class);
+        $canManageAll = $canManageAll ?? ($wfhUser && $wfhAccess->canManageAll($wfhUser));
+        $hasTeamOrAdminWfh = $wfhUser && (
+            $canManageAll
+            || $wfhAccess->canApprove($wfhUser)
+            || $wfhAccess->canReport($wfhUser)
+            || $wfhUser->hasModulePermission('wfh.team.view')
+        );
+        $selectedEmployeeId = $canManageAll
+            ? (int) old('employee_id', $requestModel->employee_id)
+            : (int) ($employees->first()?->id ?? $requestModel->employee_id);
+        $selectedEmployee = $employees->firstWhere('id', $selectedEmployeeId) ?? $employees->first();
+        $selectedCompanyId = $canManageAll
+            ? (int) old('company_id', $requestModel->company_id)
+            : (int) ($selectedEmployee?->workInformation?->company_id ?? 0);
         $initialSpecificDates = collect(old('specific_dates', $requestModel->requested_dates ?? []))
             ->filter(fn ($d) => is_string($d) && trim($d) !== '')
             ->values()
@@ -25,7 +40,7 @@
         <div class="oh-actions">
             <div class="d-flex gap-2">
                 <button class="btn btn-oh">Save</button>
-                <a href="{{ route('work-from-home.requests.show', $requestModel) }}" class="btn btn-oh-light">Discard</a>
+                <a href="{{ $hasTeamOrAdminWfh ? route('work-from-home.requests.show', $requestModel) : route('work-from-home.my-requests') }}" class="btn btn-oh-light">Discard</a>
             </div>
             <div class="wfh-date-range-total" data-date-range-total>Total Days: <strong>0.00</strong></div>
             <div></div>
@@ -53,20 +68,28 @@
                 <div class="row g-3">
                     <div class="col-md-6">
                         <label class="form-label fw-bold">Employee</label>
-                        <select name="employee_id" class="form-select" required data-employee-select>
+                        <select name="employee_id" class="form-select" required data-employee-select @disabled(! $canManageAll)>
                             @foreach ($employees as $employee)
                                 <option value="{{ $employee->id }}" @selected($selectedEmployeeId === $employee->id)>{{ $employee->full_name }}</option>
                             @endforeach
                         </select>
+                        @if(! $canManageAll)
+                            <input type="hidden" name="employee_id" value="{{ $selectedEmployeeId }}">
+                        @endif
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-bold">Company</label>
-                        <select name="company_id" class="form-select">
-                            <option value="">Select company</option>
+                        <select name="company_id" class="form-select" @disabled(! $canManageAll)>
+                            @if($canManageAll || $companies->isEmpty())
+                                <option value="">{{ $canManageAll ? 'Select company' : 'No company assigned' }}</option>
+                            @endif
                             @foreach ($companies as $company)
-                                <option value="{{ $company->id }}" @selected((int) old('company_id', $requestModel->company_id) === $company->id)>{{ $company->name }}</option>
+                                <option value="{{ $company->id }}" @selected($selectedCompanyId === $company->id)>{{ $company->name }}</option>
                             @endforeach
                         </select>
+                        @if(! $canManageAll)
+                            <input type="hidden" name="company_id" value="{{ $selectedCompanyId ?: '' }}">
+                        @endif
                     </div>
 
                     <div class="col-12">

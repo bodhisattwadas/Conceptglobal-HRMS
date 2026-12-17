@@ -15,6 +15,7 @@ use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
 use App\Models\PayrollSalaryStructureRule;
 use App\Models\User;
+use App\Services\LeaveBalanceService;
 use App\Services\Payroll\AmountInWordsService;
 use App\Services\Payroll\PayslipSnapshotService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -420,5 +421,155 @@ class PayrollSalaryModuleTest extends TestCase
         $this->assertEquals(2.00, $leaveRow['availed']);
         $this->assertEquals(4.00, $leaveRow['total_availed']);
         $this->assertEquals(3.00, $leaveRow['closing_balance']);
+    }
+
+    public function test_employee_and_contract_basic_salary_drive_payslip_earnings_and_percentage_rules(): void
+    {
+        $basic = PayrollSalaryRule::create([
+            'name' => 'Basic Salary',
+            'code' => 'BASIC',
+            'sequence' => 10,
+            'active' => true,
+            'appears_on_payslip' => true,
+            'show_in_ytd' => true,
+            'show_in_ctc' => false,
+            'condition_based_on' => 'Always True',
+            'amount_type' => 'Fixed Amount',
+            'component_type' => 'earning',
+            'calculation_type' => 'fixed',
+            'fixed_amount' => 10000,
+        ]);
+        $hra = PayrollSalaryRule::create([
+            'name' => 'HRA',
+            'code' => 'HRA',
+            'sequence' => 20,
+            'active' => true,
+            'appears_on_payslip' => true,
+            'show_in_ytd' => true,
+            'show_in_ctc' => false,
+            'condition_based_on' => 'Always True',
+            'amount_type' => 'Percentage',
+            'component_type' => 'earning',
+            'calculation_type' => 'percentage',
+            'percentage' => 50,
+            'base_rule_code' => 'BASIC',
+        ]);
+
+        $structure = PayrollSalaryStructure::create(['name' => 'Standard', 'reference' => 'STD-BASIC', 'salary_rules_count' => 0]);
+        PayrollSalaryStructureRule::create(['payroll_salary_structure_id' => $structure->id, 'payroll_salary_rule_id' => $basic->id, 'calculation_type' => 'fixed', 'fixed_amount' => 10000, 'sequence' => 10, 'active' => true]);
+        PayrollSalaryStructureRule::create(['payroll_salary_structure_id' => $structure->id, 'payroll_salary_rule_id' => $hra->id, 'calculation_type' => 'percentage', 'percentage' => 50, 'base_rule_code' => 'BASIC', 'sequence' => 20, 'active' => true]);
+        $structure->refreshRulesCount();
+
+        $employeeA = Employee::create([
+            'first_name' => 'Alice',
+            'last_name' => 'Basic',
+            'email' => 'alice.basic@example.test',
+            'is_active' => true,
+            'additional_info' => [
+                'salary_structure_reference' => 'STD-BASIC',
+                'basic_salary' => 24000,
+            ],
+        ]);
+        $employeeB = Employee::create([
+            'first_name' => 'Bob',
+            'last_name' => 'Override',
+            'email' => 'bob.override@example.test',
+            'is_active' => true,
+            'additional_info' => [
+                'basic_salary' => 20000,
+            ],
+        ]);
+
+        $admin = User::factory()->create(['access_level' => 'super_admin']);
+        $this->actingAs($admin)->post(route('payroll.contracts.store'), [
+            'employee_id' => $employeeB->id,
+            'contract_name' => 'Bob Contract',
+            'start_date' => '2026-01-01',
+            'end_date' => '2026-12-31',
+            'salary_structure' => 'STD-BASIC',
+            'basic_salary' => 30000,
+            'state' => 'running',
+        ])->assertRedirect();
+
+        $batch = PayrollPayslipBatch::create([
+            'name' => 'Basic Salary Batch',
+            'date_from' => '2026-08-01',
+            'date_to' => '2026-08-31',
+            'state' => 'draft',
+        ]);
+
+        $this->actingAs($admin)->post(route('payroll.batches.compute', $batch))->assertRedirect();
+
+        $slipA = PayrollPayslip::where('payroll_payslip_batch_id', $batch->id)->where('employee_id', $employeeA->id)->firstOrFail();
+        $this->assertSame('BASIC SALARY', $slipA->calculation_snapshot['earnings'][0]['name']);
+        $this->assertEquals(24000.00, $slipA->calculation_snapshot['earnings'][0]['amount']);
+        $this->assertSame('HRA', $slipA->calculation_snapshot['earnings'][1]['name']);
+        $this->assertEquals(12000.00, $slipA->calculation_snapshot['earnings'][1]['amount']);
+        $this->assertEquals(36000.00, (float) $slipA->gross_earnings);
+
+        $slipB = PayrollPayslip::where('payroll_payslip_batch_id', $batch->id)->where('employee_id', $employeeB->id)->firstOrFail();
+        $this->assertEquals(30000.00, $slipB->calculation_snapshot['earnings'][0]['amount']);
+        $this->assertEquals(15000.00, $slipB->calculation_snapshot['earnings'][1]['amount']);
+        $this->assertEquals(45000.00, (float) $slipB->gross_earnings);
+
+        $rateA = app(LeaveBalanceService::class)->dailySalaryRate($employeeA);
+        $this->assertEquals(36000.00, $rateA['monthly_gross']);
+    }
+
+    public function test_employee_basic_salary_appears_on_payslip_even_without_salary_rules(): void
+    {
+        $employee = Employee::create([
+            'first_name' => 'Solo',
+            'last_name' => 'Basic',
+            'email' => 'solo.basic@example.test',
+            'is_active' => true,
+            'additional_info' => ['basic_salary' => 18500],
+        ]);
+
+        $payslip = PayrollPayslip::create([
+            'employee_id' => $employee->id,
+            'reference' => 'SOLO-BASIC-1',
+            'name' => 'Solo Basic Slip',
+            'date_from' => '2026-08-01',
+            'date_to' => '2026-08-31',
+            'status' => 'computed',
+        ]);
+
+        app(PayslipSnapshotService::class)->persist($payslip);
+        $payslip->refresh();
+
+        $this->assertFalse($payslip->calculation_snapshot['meta']['configuration_missing']);
+        $this->assertSame('BASIC SALARY', $payslip->calculation_snapshot['earnings'][0]['name']);
+        $this->assertEquals(18500.00, $payslip->calculation_snapshot['earnings'][0]['amount']);
+        $this->assertEquals(18500.00, (float) $payslip->gross_earnings);
+        $this->assertEquals(18500.00, (float) $payslip->net_pay);
+    }
+
+    public function test_payslip_template_renders_top_logo_without_boundary_border(): void
+    {
+        $employee = Employee::create([
+            'first_name' => 'Borderless',
+            'last_name' => 'Logo',
+            'email' => 'borderless.logo@example.test',
+        ]);
+        $payslip = PayrollPayslip::create([
+            'employee_id' => $employee->id,
+            'reference' => 'LOGO-NOBORDER-1',
+            'name' => 'Logo Slip',
+            'date_from' => '2026-02-01',
+            'date_to' => '2026-02-28',
+            'status' => 'computed',
+        ]);
+
+        app(PayslipSnapshotService::class)->persist($payslip);
+        $payslip->refresh();
+
+        $html = view('payroll.payslip-pdf', [
+            'payslip' => $payslip,
+            'slip' => $payslip->calculation_snapshot,
+        ])->render();
+
+        $this->assertDoesNotMatchRegularExpression('/\.logo\s*\{[^}]*border\s*:\s*1px/i', $html);
+        $this->assertStringContainsString('border: 0;', $html);
     }
 }

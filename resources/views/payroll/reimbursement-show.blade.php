@@ -113,7 +113,7 @@
                     <li>Submitted by {{ $reimbursement->submittedBy?->name ?? 'User' }} on {{ $reimbursement->submitted_at->format('d/m/Y H:i') }}</li>
                 @endif
                 @if($reimbursement->approved_at)
-                    <li>Approved by {{ $reimbursement->approvedBy?->name ?? 'User' }} on {{ $reimbursement->approved_at->format('d/m/Y H:i') }} (IP: {{ $reimbursement->approved_ip }})</li>
+                    <li>Approved by {{ $reimbursement->approvedBy?->name ?? 'User' }} on {{ $reimbursement->approved_at->format('d/m/Y H:i') }}@if($isPayrollAdmin ?? false) (IP: {{ $reimbursement->approved_ip }})@endif</li>
                 @endif
                 @if($reimbursement->refused_at)
                     <li>Refused by {{ $reimbursement->refusedBy?->name ?? 'User' }} on {{ $reimbursement->refused_at->format('d/m/Y H:i') }}</li>

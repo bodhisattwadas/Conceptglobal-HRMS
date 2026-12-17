@@ -9,14 +9,13 @@
     </div>
     <div class="oh-actions">
         <div class="d-flex gap-2">
-            <button class="btn btn-oh">Edit</button>
-            <button class="btn btn-oh-light">Create</button>
+            <a href="{{ route('attendance.records') }}" class="btn btn-oh-light">Back to Records</a>
         </div>
         <div></div>
     </div>
     <div class="px-3 py-1 bg-white border-bottom d-flex justify-content-between">
         <div class="d-flex gap-1">
-            @if ($regularization->status === 'requested')
+            @if (($canApproveOrReject ?? false) && $regularization->status === 'requested')
                 <form method="post" action="{{ route('attendance.regularization.approve', $regularization) }}">
                     @csrf
                     @method('patch')

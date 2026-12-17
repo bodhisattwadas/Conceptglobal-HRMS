@@ -1,16 +1,28 @@
+@php
+    $wfhUser = auth()->user();
+    $wfhAccess = app(\App\Services\WorkFromHomeAccessService::class);
+    $hasTeamOrAdminWfh = $wfhUser && (
+        $wfhAccess->canManageAll($wfhUser)
+        || $wfhAccess->canApprove($wfhUser)
+        || $wfhAccess->canReport($wfhUser)
+        || $wfhUser->hasModulePermission('wfh.team.view')
+    );
+    $canRequestWfh = $wfhUser && $wfhAccess->canRequest($wfhUser);
+@endphp
+
 <nav class="v15-topbar">
     <div class="v15-left">
-        <a href="{{ route('work-from-home.requests') }}" class="v15-title"><i class="bi bi-house-check-fill"></i> Work From Home</a>
-        @if(auth()->user()?->isSuperAdmin() || auth()->user()?->hasAnyModulePermission(['wfh.request', 'wfh.manage']))
+        <a href="{{ $hasTeamOrAdminWfh ? route('work-from-home.requests') : route('work-from-home.my-requests') }}" class="v15-title"><i class="bi bi-house-check-fill"></i> Work From Home</a>
+        @if($canRequestWfh)
             <a href="{{ route('work-from-home.requests.create') }}">Apply for WFH</a>
         @endif
-        @if(auth()->user()?->employee && (auth()->user()?->isSuperAdmin() || auth()->user()?->hasAnyModulePermission(['wfh.request', 'wfh.manage'])))
+        @if($wfhUser?->employee && $canRequestWfh)
             <a href="{{ route('work-from-home.my-requests') }}">My Requests</a>
         @endif
-        @if(auth()->user()?->isSuperAdmin() || auth()->user()?->hasAnyModulePermission(['wfh.approve', 'wfh.manage']))
+        @if($wfhUser && $wfhAccess->canApprove($wfhUser))
             <a href="{{ route('work-from-home.approvals') }}">Approvals</a>
         @endif
-        @if(auth()->user()?->isSuperAdmin() || auth()->user()?->hasAnyModulePermission(['wfh.report', 'wfh.manage']))
+        @if($wfhUser && $wfhAccess->canReport($wfhUser))
             <a href="{{ route('work-from-home.reporting') }}">Reporting</a>
         @endif
     </div>

@@ -25,7 +25,7 @@
 
     <div class="oh-actions">
         <div class="d-flex gap-2">
-            @if(auth()->user()?->isSuperAdmin() || auth()->user()?->hasAnyModulePermission(['wfh.request', 'wfh.manage']))
+            @if(auth()->user() && app(\App\Services\WorkFromHomeAccessService::class)->canRequest(auth()->user()))
                 <a href="{{ route('work-from-home.requests.create') }}" class="btn btn-oh">Apply for WFH</a>
             @endif
         </div>

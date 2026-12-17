@@ -18,7 +18,7 @@
             @endif
             <a href="{{ route('loans.report.pdf', $loan) }}" class="odoo-secondary action-pdf"><i class="bi bi-file-earmark-pdf"></i> Download Report</a>
         </div>
-        <div class="text-end">{{ $loan->id }} / {{ \App\Models\EmployeeLoan::count() }}</div>
+        <div class="text-end">{{ ($isPayrollAdmin ?? false) ? ($loan->id.' / '.\App\Models\EmployeeLoan::count()) : $loan->loan_number }}</div>
     </div>
 
     <div class="loan-toolbar">
@@ -142,16 +142,16 @@
                 <h4>Audit Trail</h4>
                 <ul>
                     @if($loan->submitted_at)
-                        <li>Submitted by {{ $loan->submitted_by }} on {{ $loan->submitted_at->format('d/m/Y H:i') }} (IP: {{ $loan->submitted_ip }})</li>
+                        <li>Submitted by {{ $loan->submitted_by }} on {{ $loan->submitted_at->format('d/m/Y H:i') }}@if($isPayrollAdmin ?? false) (IP: {{ $loan->submitted_ip }})@endif</li>
                     @endif
                     @if($loan->approved_at)
-                        <li>Approved by {{ $loan->approved_by }} on {{ $loan->approved_at->format('d/m/Y H:i') }} (IP: {{ $loan->approved_ip }})</li>
+                        <li>Approved by {{ $loan->approved_by }} on {{ $loan->approved_at->format('d/m/Y H:i') }}@if($isPayrollAdmin ?? false) (IP: {{ $loan->approved_ip }})@endif</li>
                     @endif
                     @if($loan->refused_at)
-                        <li>Refused by {{ $loan->refused_by }} on {{ $loan->refused_at->format('d/m/Y H:i') }} (IP: {{ $loan->refused_ip }})</li>
+                        <li>Refused by {{ $loan->refused_by }} on {{ $loan->refused_at->format('d/m/Y H:i') }}@if($isPayrollAdmin ?? false) (IP: {{ $loan->refused_ip }})@endif</li>
                     @endif
                     @if($loan->cancelled_at)
-                        <li>Cancelled by {{ $loan->cancelled_by }} on {{ $loan->cancelled_at->format('d/m/Y H:i') }} (IP: {{ $loan->cancelled_ip }})</li>
+                        <li>Cancelled by {{ $loan->cancelled_by }} on {{ $loan->cancelled_at->format('d/m/Y H:i') }}@if($isPayrollAdmin ?? false) (IP: {{ $loan->cancelled_ip }})@endif</li>
                     @endif
                     @if(!$loan->submitted_at && !$loan->approved_at && !$loan->refused_at && !$loan->cancelled_at)
                         <li>No audit events yet.</li>

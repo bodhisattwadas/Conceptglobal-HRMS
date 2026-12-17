@@ -12,8 +12,8 @@
         .center { text-align: center; }
         .right { text-align: right; }
         .bold { font-weight: 700; }
-        .logo { width: 64px; height: 38px; margin: 0 auto 2px; border: 1px solid #000; font-size: 15px; font-weight: 700; line-height: 38px; }
-        .logo img { max-width: 60px; max-height: 34px; object-fit: contain; padding-top: 2px; }
+        .logo { margin: 0 auto 4px; text-align: center; font-size: 15px; font-weight: 700; line-height: 1.2; }
+        .logo img { display: block; margin: 0 auto; max-width: 140px; max-height: 48px; width: auto; height: auto; border: 0; }
         .company { font-size: 13px; font-weight: 700; }
         .title { font-size: 12px; font-weight: 700; margin-top: 5px; }
         .section { margin-top: 5px; }

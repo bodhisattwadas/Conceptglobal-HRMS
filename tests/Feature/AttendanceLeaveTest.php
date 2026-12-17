@@ -93,15 +93,15 @@ class AttendanceLeaveTest extends TestCase
         $this->post(route('leaves.requests.store'), [
             'employee_id' => $employee->id,
             'leave_type_id' => $leaveType->id,
-            'from_date' => '2026-08-01',
-            'to_date' => '2026-08-06',
+            'from_date' => '2026-08-03',
+            'to_date' => '2026-08-10',
         ])->assertInvalid('from_date');
 
         $response = $this->post(route('leaves.requests.store'), [
             'employee_id' => $employee->id,
             'leave_type_id' => $leaveType->id,
-            'from_date' => '2026-08-01',
-            'to_date' => '2026-08-05',
+            'from_date' => '2026-08-03',
+            'to_date' => '2026-08-07',
         ]);
 
         $leave = LeaveRequest::where('employee_id', $employee->id)->firstOrFail();

@@ -4,13 +4,14 @@
     $payrollHomeRoute = $isPayrollAdmin ? route('payroll.structures.index') : route('payroll.reimbursements.index');
 @endphp
 
-<nav class="odoo-topbar">
+<nav class="odoo-topbar no-print">
     <div class="odoo-top-left">
         <a href="{{ $payrollHomeRoute }}" class="odoo-app-switcher"><i class="bi bi-grid-3x3-gap-fill"></i></a>
         <a href="{{ $payrollHomeRoute }}" class="odoo-module-title">Payroll</a>
         @if($isPayrollAdmin)
-            <a href="{{ route('payroll.contracts.index') }}" @class(['active' => request()->routeIs('payroll.contracts.*')])>Employee Payslips</a>
+            <a href="{{ route('payroll.payslips.index') }}" @class(['active' => request()->routeIs('payroll.payslips.*')])>Employee Payslips</a>
             <a href="{{ route('payroll.batches.index') }}" @class(['active' => request()->routeIs('payroll.batches.*')])>Payslips Batches</a>
+            <a href="{{ route('payroll.contracts.index') }}" @class(['active' => request()->routeIs('payroll.contracts.*')])>Contracts</a>
             <a href="{{ route('payroll.structures.index') }}" @class(['active' => request()->routeIs('payroll.structures.*') || request()->routeIs('payroll.rules.*')])>Configuration</a>
             <a href="{{ route('payroll.rules.index') }}" @class(['active' => request()->routeIs('payroll.rules.*')])>Salary Rules</a>
             <a href="{{ route('payroll.registers.index') }}" @class(['active' => request()->routeIs('payroll.registers.*')])>Contribution Registers</a>

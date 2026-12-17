@@ -102,8 +102,8 @@
 
                 <div class="leave-audit">
                     @if($leaveRequest->requested_at)<div>Requested on {{ $leaveRequest->requested_at->format('d/m/Y H:i') }}</div>@endif
-                    @if($leaveRequest->approved_at)<div>Approved by {{ $leaveRequest->approved_by }} on {{ $leaveRequest->approved_at->format('d/m/Y H:i') }} (IP: {{ $leaveRequest->approved_ip }})</div>@endif
-                    @if($leaveRequest->refused_at)<div>Refused by {{ $leaveRequest->refused_by }} on {{ $leaveRequest->refused_at->format('d/m/Y H:i') }} (IP: {{ $leaveRequest->refused_ip }})</div>@endif
+                    @if($leaveRequest->approved_at)<div>Approved by {{ $leaveRequest->approved_by }} on {{ $leaveRequest->approved_at->format('d/m/Y H:i') }}@if($isSuperAdmin) (IP: {{ $leaveRequest->approved_ip }})@endif</div>@endif
+                    @if($leaveRequest->refused_at)<div>Refused by {{ $leaveRequest->refused_by }} on {{ $leaveRequest->refused_at->format('d/m/Y H:i') }}@if($isSuperAdmin) (IP: {{ $leaveRequest->refused_ip }})@endif</div>@endif
                 </div>
             </div>
         </div>

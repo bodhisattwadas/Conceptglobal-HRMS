@@ -8,6 +8,7 @@ use App\Models\AttendanceRegularizationRequest;
 use App\Models\Employee;
 use App\Models\LeaveDeduction;
 use App\Models\PayrollDeduction;
+use App\Models\User;
 use App\Models\WorkFromHomeDay;
 use App\Services\AbsenceDeductionService;
 use App\Services\LateArrivalService;
@@ -295,16 +296,16 @@ class AttendanceController extends Controller
     {
         $regularization->loadMissing('employee.workInformation');
         $user = $request->user();
-        $isOwn = $user?->employee !== null && $user->employee->id === $regularization->employee_id;
-        $isDirectManager = $user?->employee !== null
-            && $regularization->employee?->workInformation?->reporting_manager_id === $user->employee->id;
+        $isOwn = $user?->employee !== null && (int) $user->employee->id === (int) $regularization->employee_id;
+        $canApproveOrReject = $this->canApproveOrRejectRegularization($user, $regularization);
 
-        if (! ($user?->isSuperAdmin() || $isOwn || $isDirectManager)) {
+        if (! ($isOwn || $canApproveOrReject)) {
             abort(403);
         }
 
         return view('attendance.regularization-show', [
             'regularization' => $regularization,
+            'canApproveOrReject' => $canApproveOrReject,
         ]);
     }
 
@@ -492,13 +493,28 @@ class AttendanceController extends Controller
         return Carbon::now($this->businessTimezone());
     }
 
+    private function canApproveOrRejectRegularization(?User $user, AttendanceRegularizationRequest $regularization): bool
+    {
+        if ($user?->isSuperAdmin()) {
+            return true;
+        }
+
+        if (! $user?->employee) {
+            return false;
+        }
+
+        if ((int) $regularization->employee_id === (int) $user->employee->id) {
+            return false;
+        }
+
+        $regularization->loadMissing('employee.workInformation');
+
+        return (int) $regularization->employee?->workInformation?->reporting_manager_id === (int) $user->employee->id;
+    }
+
     private function authorizeRegularizationAction(Request $request, AttendanceRegularizationRequest $regularization): void
     {
-        $user = $request->user();
-        $isDirectManager = $user?->employee !== null
-            && $regularization->employee?->workInformation?->reporting_manager_id === $user->employee->id;
-
-        if (! ($user?->isSuperAdmin() || $isDirectManager)) {
+        if (! $this->canApproveOrRejectRegularization($request->user(), $regularization)) {
             abort(403);
         }
     }

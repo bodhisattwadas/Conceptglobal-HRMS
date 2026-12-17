@@ -68,7 +68,15 @@ class WorkFromHomeController extends Controller
     public function create(Request $request): View
     {
         abort_unless($this->access->canRequest($request->user()), 403);
+        $user = $request->user();
+        $canManageAll = $this->access->canManageAll($user);
         $employees = $this->selectableEmployees($request);
+        $ownEmployee = $this->access->employee($user)?->loadMissing('workInformation');
+        $companies = $canManageAll
+            ? Company::orderBy('name')->get()
+            : ($ownEmployee?->workInformation?->company_id
+                ? Company::whereKey($ownEmployee->workInformation->company_id)->orderBy('name')->get()
+                : collect());
         $currentMonth = $this->businessNow()->format('Y-m');
         $quotaSummaries = $employees->mapWithKeys(
             fn (Employee $emp): array => [$emp->id => $this->policy->quotaSummary($emp, $currentMonth)]
@@ -76,10 +84,13 @@ class WorkFromHomeController extends Controller
 
         return view('work-from-home.create', [
             'employees' => $employees,
-            'selectedEmployeeId' => (int) $request->integer('employee_id', $employees->first()?->id),
-            'companies' => Company::orderBy('name')->get(),
+            'selectedEmployeeId' => $canManageAll
+                ? (int) $request->integer('employee_id', $employees->first()?->id)
+                : (int) ($ownEmployee?->id ?? $employees->first()?->id),
+            'companies' => $companies,
             'currentMonth' => $currentMonth,
             'quotaSummaries' => $quotaSummaries,
+            'canManageAll' => $canManageAll,
         ]);
     }
 
@@ -88,6 +99,9 @@ class WorkFromHomeController extends Controller
         abort_unless($this->access->canRequest($request->user()), 403);
         $data = $this->validatedRequest($request);
         $employee = $this->authorizedEmployee($request, (int) $data['employee_id']);
+        if (! $this->access->canManageAll($request->user())) {
+            $data['company_id'] = $employee->workInformation?->company_id;
+        }
         $this->validateBusinessRules($employee, $data);
 
         $isDraft = ($data['submit_action'] ?? 'submit') === 'draft';
@@ -194,7 +208,15 @@ class WorkFromHomeController extends Controller
         $this->access->authorizeChange($request->user(), $leaveRequest);
         abort_unless(in_array($leaveRequest->status, ['draft', 'refused'], true), 409, 'Only draft or refused requests can be edited.');
 
+        $user = $request->user();
+        $canManageAll = $this->access->canManageAll($user);
         $employees = $this->selectableEmployees($request);
+        $ownEmployee = $this->access->employee($user)?->loadMissing('workInformation');
+        $companies = $canManageAll
+            ? Company::orderBy('name')->get()
+            : ($ownEmployee?->workInformation?->company_id
+                ? Company::whereKey($ownEmployee->workInformation->company_id)->orderBy('name')->get()
+                : collect());
         $currentMonth = ($leaveRequest->from_date ?? $this->businessNow())->format('Y-m');
         $quotaSummaries = $employees->mapWithKeys(
             fn (Employee $emp): array => [$emp->id => $this->policy->quotaSummary($emp, $currentMonth, $leaveRequest)]
@@ -203,9 +225,10 @@ class WorkFromHomeController extends Controller
         return view('work-from-home.edit', [
             'requestModel' => $leaveRequest,
             'employees' => $employees,
-            'companies' => Company::orderBy('name')->get(),
+            'companies' => $companies,
             'currentMonth' => $currentMonth,
             'quotaSummaries' => $quotaSummaries,
+            'canManageAll' => $canManageAll,
         ]);
     }
 
@@ -216,6 +239,9 @@ class WorkFromHomeController extends Controller
         abort_unless(in_array($leaveRequest->status, ['draft', 'refused'], true), 409, 'Only draft or refused requests can be edited.');
         $data = $this->validatedRequest($request);
         $employee = $this->authorizedEmployee($request, (int) $data['employee_id']);
+        if (! $this->access->canManageAll($request->user())) {
+            $data['company_id'] = $employee->workInformation?->company_id;
+        }
         $this->validateBusinessRules($employee, $data, $leaveRequest);
 
         DB::transaction(function () use ($leaveRequest, $employee, $data): void {
@@ -503,11 +529,14 @@ class WorkFromHomeController extends Controller
 
     private function validatedRequest(Request $request): array
     {
-        if (! $request->filled('employee_id') && ! $this->access->canManageAll($request->user())) {
+        if (! $this->access->canManageAll($request->user())) {
             $ownEmployee = $this->access->employee($request->user());
-            if ($ownEmployee) {
-                $request->merge(['employee_id' => $ownEmployee->id]);
-            }
+            abort_unless($ownEmployee?->is_active, 403, 'Your user account is not linked to an employee.');
+            $ownEmployee->loadMissing('workInformation');
+            $request->merge([
+                'employee_id' => $ownEmployee->id,
+                'company_id' => $ownEmployee->workInformation?->company_id,
+            ]);
         }
 
         $rawSpecific = $request->input('specific_dates');
@@ -724,13 +753,13 @@ class WorkFromHomeController extends Controller
     private function selectableEmployees(Request $request)
     {
         if ($this->access->canManageAll($request->user())) {
-            return Employee::active()->orderBy('first_name')->get();
+            return Employee::with('workInformation')->active()->orderBy('first_name')->get();
         }
 
         $employee = $this->access->employee($request->user());
         abort_unless($employee?->is_active, 403, 'Your user account is not linked to an employee.');
 
-        return Employee::whereKey($employee->id)->get();
+        return Employee::with('workInformation')->whereKey($employee->id)->get();
     }
 
     private function workFromHomeType(): LeaveType

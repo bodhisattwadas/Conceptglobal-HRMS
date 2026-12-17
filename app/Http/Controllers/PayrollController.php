@@ -3,25 +3,24 @@
 namespace App\Http\Controllers;
 
 use App\Models\Employee;
-use App\Models\EmployeeLoan;
-use App\Models\EmployeeLoanInstallment;
 use App\Models\PayrollContract;
 use App\Models\PayrollContributionRegister;
 use App\Models\PayrollDeduction;
 use App\Models\PayrollPayslip;
 use App\Models\PayrollPayslipBatch;
-use App\Models\PayrollReimbursement;
 use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
 use App\Models\PayrollSalaryStructureRule;
 use App\Models\PayrollSetting;
 use App\Services\AuditLogger;
-use App\Services\LoanRepaymentService;
+use App\Services\Payroll\PayslipSettlementService;
 use App\Services\Payroll\PayslipSnapshotService;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -46,6 +45,7 @@ class PayrollController extends Controller
             'employee_category' => ['nullable', 'string', 'max:80'],
             'salary_structure' => ['nullable', 'string', 'max:180'],
             'salary_structure_type' => ['nullable', 'string', 'max:80'],
+            'basic_salary' => ['nullable', 'numeric', 'min:0'],
             'working_schedule' => ['nullable', 'string', 'max:180'],
             'hr_responsible' => ['nullable', 'string', 'max:120'],
             'state' => ['nullable', 'string', 'max:40'],
@@ -215,13 +215,19 @@ class PayrollController extends Controller
     public function batches(): View
     {
         return view('payroll.batches-index', [
-            'batches' => PayrollPayslipBatch::withCount('payslips')->latest()->paginate(20),
+            'batches' => PayrollPayslipBatch::withCount('payslips')
+                ->withExists(['payslips as has_locked_payslips' => fn ($q) => $q->whereIn('status', ['approved', 'done'])])
+                ->latest()
+                ->paginate(20),
         ]);
     }
 
     public function createBatch(): View
     {
-        return view('payroll.batch-form');
+        return view('payroll.batch-form', [
+            'mode' => 'create',
+            'batch' => new PayrollPayslipBatch,
+        ]);
     }
 
     public function storeBatch(Request $request): RedirectResponse
@@ -236,6 +242,156 @@ class PayrollController extends Controller
         $batch = PayrollPayslipBatch::create([...$data, 'credit_note' => $request->boolean('credit_note'), 'state' => 'draft']);
 
         return redirect()->route('payroll.batches.show', $batch)->with('status', 'Payslip batch created.');
+    }
+
+    public function editBatch(Request $request, PayrollPayslipBatch $batch): View|RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user && ($user->isSuperAdmin() || $user->hasModulePermission('payroll.manage')), 403);
+
+        if ($this->isBatchLocked($batch)) {
+            return redirect()->route('payroll.batches.show', $batch)->withErrors([
+                'batch' => 'Approved or closed batches cannot be edited.',
+            ]);
+        }
+
+        return view('payroll.batch-form', [
+            'mode' => 'edit',
+            'batch' => $batch,
+        ]);
+    }
+
+    public function updateBatch(Request $request, PayrollPayslipBatch $batch, PayslipSnapshotService $snapshots): RedirectResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:180'],
+            'date_from' => ['required', 'date'],
+            'date_to' => ['required', 'date', 'after_or_equal:date_from'],
+            'credit_note' => ['nullable'],
+        ]);
+
+        $newDateFrom = Carbon::parse($data['date_from'])->toDateString();
+        $newDateTo = Carbon::parse($data['date_to'])->toDateString();
+
+        $blocked = DB::transaction(function () use ($request, $batch, $data, $newDateFrom, $newDateTo, $snapshots): bool {
+            $lockedBatch = PayrollPayslipBatch::query()->lockForUpdate()->findOrFail($batch->id);
+            $payslips = $lockedBatch->payslips()->with('employee')->lockForUpdate()->get();
+
+            if (! in_array($lockedBatch->state, ['draft', 'computed'], true)
+                || $payslips->contains(fn (PayrollPayslip $slip): bool => in_array($slip->status, ['approved', 'done'], true))) {
+                return true;
+            }
+
+            $oldValues = [
+                'name' => $lockedBatch->name,
+                'date_from' => $lockedBatch->date_from?->toDateString(),
+                'date_to' => $lockedBatch->date_to?->toDateString(),
+                'credit_note' => (bool) $lockedBatch->credit_note,
+                'state' => $lockedBatch->state,
+            ];
+
+            $oldDateFrom = $lockedBatch->date_from?->toDateString();
+            $oldDateTo = $lockedBatch->date_to?->toDateString();
+            $datesChanged = $oldDateFrom !== $newDateFrom || $oldDateTo !== $newDateTo;
+            $dateFromChanged = $oldDateFrom !== $newDateFrom;
+
+            $lockedBatch->update([
+                'name' => trim($data['name']),
+                'date_from' => $newDateFrom,
+                'date_to' => $newDateTo,
+                'credit_note' => $request->boolean('credit_note'),
+            ]);
+
+            if ($datesChanged && $payslips->isNotEmpty()) {
+                foreach ($payslips as $child) {
+                    $duplicatePeriod = PayrollPayslip::query()
+                        ->where('employee_id', $child->employee_id)
+                        ->where('id', '!=', $child->id)
+                        ->whereDate('date_from', $newDateFrom)
+                        ->whereDate('date_to', $newDateTo)
+                        ->lockForUpdate()
+                        ->exists();
+
+                    if ($duplicatePeriod) {
+                        throw ValidationException::withMessages([
+                            'date_from' => 'A payslip already exists for '.($child->employee?->full_name ?: 'employee #'.$child->employee_id).' in this period.',
+                        ]);
+                    }
+                }
+
+                PayrollDeduction::query()
+                    ->whereIn('payroll_payslip_id', $payslips->pluck('id'))
+                    ->where('status', 'pending')
+                    ->update(['payroll_payslip_id' => null]);
+
+                $newMonthLabel = Carbon::parse($newDateFrom)->format('F-Y');
+
+                foreach ($payslips as $child) {
+                    $childAttributes = [
+                        'date_from' => $newDateFrom,
+                        'date_to' => $newDateTo,
+                    ];
+
+                    if ($dateFromChanged && preg_match('/^Salary Slip of .+ for [A-Za-z]+-\d{4}$/', (string) $child->name)) {
+                        $childAttributes['name'] = preg_replace(
+                            '/ for [A-Za-z]+-\d{4}$/',
+                            ' for '.$newMonthLabel,
+                            (string) $child->name
+                        );
+                    }
+
+                    $child->forceFill($childAttributes)->save();
+
+                    if ($child->status === 'computed' || $lockedBatch->state === 'computed') {
+                        $snapshots->persist($child);
+                        if ($child->status === 'draft') {
+                            $child->forceFill(['status' => 'computed'])->save();
+                        }
+                    }
+                }
+            }
+
+            app(AuditLogger::class)->log(
+                'payroll.batch.updated',
+                $lockedBatch,
+                $oldValues,
+                [
+                    'name' => $lockedBatch->name,
+                    'date_from' => $lockedBatch->date_from?->toDateString(),
+                    'date_to' => $lockedBatch->date_to?->toDateString(),
+                    'credit_note' => (bool) $lockedBatch->credit_note,
+                    'state' => $lockedBatch->state,
+                ],
+                $request,
+            );
+
+            return false;
+        });
+
+        if ($blocked) {
+            return back()->withErrors(['batch' => 'Approved or closed batches cannot be edited.']);
+        }
+
+        return redirect()->route('payroll.batches.show', $batch)->with('status', 'Payslip batch updated.');
+    }
+
+    public function destroyBatch(Request $request, PayrollPayslipBatch $batch): RedirectResponse
+    {
+        $this->deleteBatchesTransaction([$batch->id], 'batch', $request);
+
+        return redirect()->route('payroll.batches.index')->with('status', 'Payslip batch deleted.');
+    }
+
+    public function bulkDeleteBatches(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'batch_ids' => ['required', 'array', 'min:1'],
+            'batch_ids.*' => ['integer', 'exists:payroll_payslip_batches,id'],
+        ]);
+
+        $this->deleteBatchesTransaction($validated['batch_ids'], 'batch_ids', $request);
+
+        return back()->with('status', 'Selected payslip batches deleted.');
     }
 
     public function computeBatch(PayrollPayslipBatch $batch, PayslipSnapshotService $snapshots): RedirectResponse
@@ -279,30 +435,22 @@ class PayrollController extends Controller
                 ->orderBy('first_name')
                 ->get();
 
-            $existingReferences = PayrollPayslip::query()
-                ->lockForUpdate()
-                ->pluck('reference')
-                ->flip();
-            $nextSequence = ((int) PayrollPayslip::query()->max('id')) + 1;
-
             foreach ($employees as $employee) {
                 $slip = PayrollPayslip::query()
                     ->where('payroll_payslip_batch_id', $lockedBatch->id)
                     ->where('employee_id', $employee->id)
+                    ->lockForUpdate()
                     ->first();
 
+                if ($slip && in_array($slip->status, ['approved', 'done'], true)) {
+                    continue;
+                }
+
                 if (! $slip) {
-                    do {
-                        $reference = 'SLIP'.str_pad((string) $nextSequence, 4, '0', STR_PAD_LEFT);
-                        $nextSequence++;
-                    } while ($existingReferences->has($reference));
-
-                    $existingReferences->put($reference, true);
-
                     $slip = PayrollPayslip::create([
                         'payroll_payslip_batch_id' => $lockedBatch->id,
                         'employee_id' => $employee->id,
-                        'reference' => $reference,
+                        'reference' => $snapshots->generateUniqueReference(),
                         'name' => 'Salary Slip of '.$employee->full_name.' for '.optional($lockedBatch->date_from)->format('F-Y'),
                         'date_from' => $lockedBatch->date_from,
                         'date_to' => $lockedBatch->date_to,
@@ -313,6 +461,17 @@ class PayrollController extends Controller
                 $snapshots->persist($slip->setRelation('employee', $employee));
             }
 
+            $remainingSlips = $lockedBatch->payslips()
+                ->with('employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail')
+                ->whereIn('status', ['draft', 'computed'])
+                ->when($employees->isNotEmpty(), fn ($query) => $query->whereNotIn('employee_id', $employees->pluck('id')))
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($remainingSlips as $remainingSlip) {
+                $snapshots->persist($remainingSlip);
+            }
+
             $lockedBatch->payslips()->where('status', 'draft')->update(['status' => 'computed']);
             $lockedBatch->update(['state' => 'computed']);
 
@@ -320,7 +479,7 @@ class PayrollController extends Controller
                 'payroll.batch.computed',
                 $lockedBatch,
                 ['state' => $oldState],
-                ['state' => 'computed', 'payslip_count' => $employees->count()],
+                ['state' => 'computed', 'payslip_count' => $lockedBatch->payslips()->count()],
                 request(),
             );
 
@@ -340,174 +499,90 @@ class PayrollController extends Controller
             return back()->withErrors(['batch' => 'Compute payslips before approval.']);
         }
 
-        $invalid = DB::transaction(function () use ($batch): bool {
+        $error = DB::transaction(function () use ($batch): ?string {
             $lockedBatch = PayrollPayslipBatch::query()->lockForUpdate()->findOrFail($batch->id);
 
             if (! in_array($lockedBatch->state, ['computed', 'approved'], true)) {
-                return true;
+                return 'Compute payslips before approval.';
+            }
+
+            $payslips = $lockedBatch->payslips()->lockForUpdate()->get();
+
+            if ($payslips->isEmpty() || $payslips->contains(fn (PayrollPayslip $slip): bool => $slip->status === 'draft')) {
+                return 'Compute all payslips before approval.';
             }
 
             $oldState = $lockedBatch->state;
-            $lockedBatch->payslips()->update(['status' => 'approved']);
-            $lockedBatch->update(['state' => 'approved']);
+            $newlyApprovedIds = $payslips
+                ->where('status', 'computed')
+                ->pluck('id')
+                ->values();
 
-            $payslipIds = $lockedBatch->payslips()->pluck('id');
-            if ($payslipIds->isNotEmpty()) {
+            if ($newlyApprovedIds->isNotEmpty()) {
+                PayrollPayslip::query()
+                    ->whereIn('id', $newlyApprovedIds)
+                    ->update(['status' => 'approved']);
+
                 PayrollDeduction::query()
-                    ->whereIn('payroll_payslip_id', $payslipIds)
+                    ->whereIn('payroll_payslip_id', $newlyApprovedIds)
                     ->where('status', 'pending')
                     ->update(['status' => 'applied']);
             }
+
+            $lockedBatch->update(['state' => 'approved']);
 
             app(AuditLogger::class)->log(
                 'payroll.batch.approved',
                 $lockedBatch,
                 ['state' => $oldState],
-                ['state' => 'approved', 'payslip_count' => $payslipIds->count()],
+                ['state' => 'approved', 'payslip_count' => $payslips->count()],
                 request(),
             );
 
-            return false;
+            return null;
         });
 
-        if ($invalid) {
-            return back()->withErrors(['batch' => 'Compute payslips before approval.']);
+        if ($error !== null) {
+            return back()->withErrors(['batch' => $error]);
         }
 
         return back()->with('status', 'All payslips approved.');
     }
 
-    public function closeBatch(PayrollPayslipBatch $batch): RedirectResponse
+    public function closeBatch(PayrollPayslipBatch $batch, PayslipSettlementService $settlement): RedirectResponse
     {
         if ($batch->state !== 'approved') {
             return back()->withErrors(['batch' => 'Only approved batch can be closed.']);
         }
 
-        $invalid = DB::transaction(function () use ($batch): bool {
+        $error = DB::transaction(function () use ($batch, $settlement): ?string {
             $lockedBatch = PayrollPayslipBatch::query()->lockForUpdate()->findOrFail($batch->id);
 
             if ($lockedBatch->state !== 'approved') {
-                return true;
+                return 'Only approved batch can be closed.';
+            }
+
+            $payslips = $lockedBatch->payslips()->lockForUpdate()->get();
+
+            if ($payslips->contains(fn (PayrollPayslip $slip): bool => in_array($slip->status, ['draft', 'computed'], true))) {
+                return 'All payslips must be approved before closing batch.';
             }
 
             $oldState = $lockedBatch->state;
-            $loanRepayments = app(LoanRepaymentService::class);
             $auditLogger = app(AuditLogger::class);
             $actor = auth()->user();
             $request = request();
-
-            $payslips = $lockedBatch->payslips()->get();
+            $batchLabel = $lockedBatch->name ?: '#'.$lockedBatch->id;
 
             foreach ($payslips as $payslip) {
-                $integrated = $payslip->calculation_snapshot['integrated'] ?? [];
-
-                $reimbursementIds = array_values(array_unique(array_filter(array_map(
-                    'intval',
-                    (array) ($integrated['reimbursement_ids'] ?? [])
-                ))));
-
-                if ($reimbursementIds !== []) {
-                    $reimbursements = PayrollReimbursement::query()
-                        ->whereIn('id', $reimbursementIds)
-                        ->lockForUpdate()
-                        ->get();
-
-                    foreach ($reimbursements as $reimbursement) {
-                        if ($reimbursement->status !== 'approved') {
-                            continue;
-                        }
-
-                        $reimbursement->update([
-                            'status' => 'paid',
-                            'paid_at' => now(),
-                        ]);
-
-                        $auditLogger->log(
-                            'payroll.reimbursement.paid',
-                            $reimbursement,
-                            ['status' => 'approved'],
-                            ['status' => 'paid', 'payroll_payslip_id' => $payslip->id],
-                            $request,
-                        );
-                    }
+                if ($payslip->status !== 'approved') {
+                    continue;
                 }
 
-                $scheduledMap = [];
-                foreach ((array) ($integrated['loan_installments'] ?? []) as $entry) {
-                    if (is_array($entry) && isset($entry['id'])) {
-                        $scheduledMap[(int) $entry['id']] = round((float) ($entry['scheduled_amount'] ?? 0), 2);
-                    }
-                }
-
-                $installmentIds = array_values(array_unique(array_filter(array_merge(
-                    array_keys($scheduledMap),
-                    array_map('intval', (array) ($integrated['loan_installment_ids'] ?? []))
-                ))));
-
-                foreach ($installmentIds as $installmentId) {
-                    $lockedInstallment = EmployeeLoanInstallment::query()
-                        ->lockForUpdate()
-                        ->find($installmentId);
-
-                    if (! $lockedInstallment) {
-                        continue;
-                    }
-
-                    $lockedLoan = EmployeeLoan::query()
-                        ->lockForUpdate()
-                        ->find($lockedInstallment->employee_loan_id);
-
-                    if (! $lockedLoan || $lockedLoan->status !== 'approved') {
-                        continue;
-                    }
-
-                    $remainingAmount = round((float) $lockedInstallment->remaining_amount, 2);
-                    if ($lockedInstallment->status === 'paid' || $remainingAmount <= 0) {
-                        continue;
-                    }
-
-                    $scheduledAmount = $scheduledMap[$installmentId] ?? $remainingAmount;
-                    $repaymentAmount = round(min($scheduledAmount, $remainingAmount), 2);
-
-                    if ($repaymentAmount <= 0) {
-                        continue;
-                    }
-
-                    $oldInstallmentValues = [
-                        'status' => $lockedInstallment->status,
-                        'paid_amount' => (float) $lockedInstallment->paid_amount,
-                        'remaining_amount' => $remainingAmount,
-                    ];
-
-                    $updatedInstallment = $loanRepayments->recordInstallmentRepayment(
-                        installment: $lockedInstallment,
-                        amount: $repaymentAmount,
-                        paymentMethod: 'salary_deduction',
-                        notes: 'Settled via payroll batch '.($lockedBatch->name ?: '#'.$lockedBatch->id).' ('.$payslip->reference.')',
-                        actorUserId: $actor?->id,
-                        actorIp: $request?->ip(),
-                        paidDate: $payslip->date_to ?? now(),
-                        paymentReference: $payslip->reference,
-                        actorName: $actor?->name,
-                    );
-
-                    $auditLogger->log(
-                        'loan.repayment.salary_deduction',
-                        $updatedInstallment,
-                        $oldInstallmentValues,
-                        [
-                            'status' => $updatedInstallment->status,
-                            'paid_amount' => (float) $updatedInstallment->paid_amount,
-                            'remaining_amount' => (float) $updatedInstallment->remaining_amount,
-                            'repayment_amount' => $repaymentAmount,
-                            'payroll_payslip_id' => $payslip->id,
-                        ],
-                        $request,
-                    );
-                }
+                $settlement->settlePayslip($payslip, $actor, $request, $batchLabel);
+                $payslip->forceFill(['status' => 'done'])->save();
             }
 
-            $lockedBatch->payslips()->update(['status' => 'done']);
             $lockedBatch->update(['state' => 'closed']);
 
             $auditLogger->log(
@@ -518,11 +593,11 @@ class PayrollController extends Controller
                 $request,
             );
 
-            return false;
+            return null;
         });
 
-        if ($invalid) {
-            return back()->withErrors(['batch' => 'Only approved batch can be closed.']);
+        if ($error !== null) {
+            return back()->withErrors(['batch' => $error]);
         }
 
         return back()->with('status', 'Batch closed.');
@@ -710,5 +785,100 @@ class PayrollController extends Controller
             'show_in_ytd' => $request->boolean('show_in_ytd'),
             'show_in_ctc' => $request->boolean('show_in_ctc'),
         ]);
+    }
+
+    /**
+     * @param  array<int, int|string>  $batchIds
+     */
+    private function deleteBatchesTransaction(array $batchIds, string $errorKey, Request $request): void
+    {
+        DB::transaction(function () use ($batchIds, $errorKey, $request): void {
+            $batches = PayrollPayslipBatch::query()
+                ->whereIn('id', $batchIds)
+                ->lockForUpdate()
+                ->get();
+
+            $payslipsByBatch = PayrollPayslip::query()
+                ->whereIn('payroll_payslip_batch_id', $batches->pluck('id'))
+                ->lockForUpdate()
+                ->get()
+                ->groupBy('payroll_payslip_batch_id');
+
+            $allPayslipIds = $payslipsByBatch->flatten()->pluck('id')->all();
+
+            $appliedPayslipIds = $allPayslipIds !== []
+                ? PayrollDeduction::query()
+                    ->whereIn('payroll_payslip_id', $allPayslipIds)
+                    ->where('status', 'applied')
+                    ->lockForUpdate()
+                    ->pluck('payroll_payslip_id')
+                    ->unique()
+                    ->flip()
+                : collect();
+
+            $blocked = $batches->filter(function (PayrollPayslipBatch $batch) use ($payslipsByBatch, $appliedPayslipIds): bool {
+                if (! in_array($batch->state, ['draft', 'computed'], true)) {
+                    return true;
+                }
+
+                $children = $payslipsByBatch->get($batch->id, collect());
+
+                return $children->contains(function (PayrollPayslip $payslip) use ($appliedPayslipIds): bool {
+                    return in_array($payslip->status, ['approved', 'done'], true)
+                        || $appliedPayslipIds->has($payslip->id);
+                });
+            });
+
+            if ($blocked->isNotEmpty()) {
+                throw ValidationException::withMessages([
+                    $errorKey => 'Only draft or computed batches without approved, finalized, or deduction-applied payslips can be deleted.',
+                ]);
+            }
+
+            $auditLogger = app(AuditLogger::class);
+
+            foreach ($batches as $batch) {
+                $children = $payslipsByBatch->get($batch->id, collect());
+                $childIds = $children->pluck('id')->all();
+
+                if ($childIds !== []) {
+                    PayrollDeduction::query()
+                        ->whereIn('payroll_payslip_id', $childIds)
+                        ->where('status', 'pending')
+                        ->update(['payroll_payslip_id' => null]);
+
+                    PayrollPayslip::query()
+                        ->whereIn('id', $childIds)
+                        ->delete();
+                }
+
+                $oldSummary = [
+                    'name' => $batch->name,
+                    'state' => $batch->state,
+                    'date_from' => $batch->date_from?->toDateString(),
+                    'date_to' => $batch->date_to?->toDateString(),
+                    'payslip_count' => $children->count(),
+                ];
+
+                $batch->delete();
+
+                $auditLogger->log(
+                    'payroll.batch.deleted',
+                    $batch,
+                    $oldSummary,
+                    null,
+                    $request,
+                );
+            }
+        });
+    }
+
+    private function isBatchLocked(PayrollPayslipBatch $batch): bool
+    {
+        if (! in_array($batch->state, ['draft', 'computed'], true)) {
+            return true;
+        }
+
+        return $batch->payslips()->whereIn('status', ['approved', 'done'])->exists();
     }
 }

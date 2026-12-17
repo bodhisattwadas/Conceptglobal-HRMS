@@ -12,6 +12,7 @@ class PayrollPayslip extends Model
         'employee_id',
         'reference',
         'name',
+        'notes',
         'date_from',
         'date_to',
         'status',
@@ -39,6 +40,13 @@ class PayrollPayslip extends Model
         ];
     }
 
-    public function batch(): BelongsTo { return $this->belongsTo(PayrollPayslipBatch::class, 'payroll_payslip_batch_id'); }
-    public function employee(): BelongsTo { return $this->belongsTo(Employee::class); }
+    public function batch(): BelongsTo
+    {
+        return $this->belongsTo(PayrollPayslipBatch::class, 'payroll_payslip_batch_id');
+    }
+
+    public function employee(): BelongsTo
+    {
+        return $this->belongsTo(Employee::class);
+    }
 }

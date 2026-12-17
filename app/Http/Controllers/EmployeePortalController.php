@@ -2,12 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Models\MasterSetting;
 use App\Models\PayrollPayslip;
 use App\Models\Timesheet;
+use App\Models\WorkFromHomeDay;
+use App\Services\LateArrivalService;
+use App\Services\LeaveBalanceService;
 use App\Services\Payroll\PayslipSnapshotService;
+use App\Services\WorkFromHomePolicyService;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -17,14 +23,48 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EmployeePortalController extends Controller
 {
-    public function dashboard(Request $request): View
-    {
-        $employee = $request->user()->employee()
-            ->with('workInformation.department', 'assignedProjects')
-            ->firstOrFail();
+    public function dashboard(
+        Request $request,
+        LateArrivalService $lateArrival,
+        LeaveBalanceService $leaveBalance,
+        WorkFromHomePolicyService $wfhPolicy,
+    ): View {
+        $employee = $this->employeeFor($request);
+        $employee->load([
+            'workInformation.company',
+            'workInformation.department',
+            'workInformation.jobPosition',
+            'workInformation.reportingManager',
+            'assignedProjects',
+        ]);
+
+        $timezone = $lateArrival->resolveTimezone($employee);
+        $nowLocal = Carbon::now($timezone);
+        $today = $nowLocal->toDateString();
+        $currentMonth = $nowLocal->format('Y-m');
+
+        $todayAttendance = AttendanceRecord::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('attendance_date', $today)
+            ->latest('id')
+            ->first();
+
+        $isWfhToday = WorkFromHomeDay::query()
+            ->where('employee_id', $employee->id)
+            ->whereDate('wfh_date', $today)
+            ->whereIn('status', ['intimated', 'approved'])
+            ->exists();
+
+        $leaveSummary = $leaveBalance->balanceSummary($employee);
+        $wfhQuota = $wfhPolicy->quotaSummary($employee, $currentMonth);
+
+        $approvedPayslipsCount = PayrollPayslip::query()
+            ->where('employee_id', $employee->id)
+            ->whereIn('status', ['approved', 'done'])
+            ->count();
 
         $timesheets = Timesheet::desktopSynced()
-            ->with('project')
+            ->with('project', 'task')
             ->where('employee_id', $employee->id)
             ->latest('date')
             ->latest('id')
@@ -36,12 +76,24 @@ class EmployeePortalController extends Controller
             'projects' => $employee->assignedProjects()->orderBy('name')->get(),
             'timesheets' => $timesheets,
             'totalHours' => $timesheets->sum(fn (Timesheet $row) => (float) $row->hours_spent),
+            'todayAttendance' => $todayAttendance,
+            'isWfhToday' => $isWfhToday,
+            'timezone' => $timezone,
+            'leaveSummary' => $leaveSummary,
+            'wfhQuota' => $wfhQuota,
+            'approvedPayslipsCount' => $approvedPayslipsCount,
         ]);
     }
 
     public function editProfile(Request $request): View
     {
         $employee = $this->employeeFor($request);
+        $employee->load([
+            'workInformation.company',
+            'workInformation.department',
+            'workInformation.jobPosition',
+            'workInformation.reportingManager',
+        ]);
 
         return view('employee-portal.profile-edit', [
             'employee' => $employee,
@@ -66,6 +118,11 @@ class EmployeePortalController extends Controller
             'phone' => ['nullable', 'string', 'max:30'],
             'gender' => ['nullable', 'in:male,female,other'],
             'date_of_birth' => ['nullable', 'date'],
+            'marital_status' => ['nullable', 'in:single,married,divorced'],
+            'qualification' => ['nullable', 'string', 'max:100'],
+            'emergency_contact_name' => ['nullable', 'string', 'max:100'],
+            'emergency_contact' => ['nullable', 'string', 'max:30'],
+            'emergency_contact_relation' => ['nullable', 'string', 'max:50'],
             'address' => ['nullable', 'string'],
             'country' => ['nullable', 'string', 'max:100'],
             'state' => ['nullable', 'string', 'max:100'],
@@ -165,6 +222,25 @@ class EmployeePortalController extends Controller
         ]);
     }
 
+    public function showPayslip(Request $request, PayrollPayslip $payslip, PayslipSnapshotService $snapshots): View
+    {
+        $employee = $this->employeeFor($request);
+
+        abort_unless(
+            $payslip->employee_id === $employee->id && in_array($payslip->status, ['approved', 'done'], true),
+            403
+        );
+
+        $payslip->load('employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail', 'batch');
+        $snapshot = $payslip->calculation_snapshot ?: $snapshots->build($payslip);
+
+        return view('employee-portal.payslip-show', [
+            'employee' => $employee,
+            'payslip' => $payslip,
+            'snapshot' => $snapshot,
+        ]);
+    }
+
     public function downloadPayslip(Request $request, PayrollPayslip $payslip, PayslipSnapshotService $snapshots): Response
     {
         $employee = $this->employeeFor($request);
@@ -191,9 +267,59 @@ class EmployeePortalController extends Controller
         return $pdf->download(($payslip->reference ?: 'payslip').'.pdf');
     }
 
+    public function timesheets(Request $request): View
+    {
+        $employee = $this->employeeFor($request);
+        $employee->load('workInformation.department');
+
+        $status = $request->string('status')->trim()->toString();
+        $projectId = $request->integer('project_id');
+
+        $query = Timesheet::desktopSynced()
+            ->where('employee_id', $employee->id)
+            ->when($status !== '', fn ($q) => $q->where('status', $status))
+            ->when($projectId > 0, fn ($q) => $q->where('project_id', $projectId));
+
+        $timesheets = (clone $query)
+            ->with('project', 'task')
+            ->latest('date')
+            ->latest('id')
+            ->paginate(20)
+            ->withQueryString();
+
+        $totalHours = (float) (clone $query)->sum('hours_spent');
+
+        return view('employee-portal.timesheets', [
+            'employee' => $employee,
+            'timesheets' => $timesheets,
+            'totalHours' => $totalHours,
+            'projects' => $employee->assignedProjects()->orderBy('name')->get(),
+            'selectedStatus' => $status,
+            'selectedProjectId' => $projectId,
+        ]);
+    }
+
+    public function timesheetShow(Request $request, Timesheet $timesheet): View
+    {
+        $employee = $this->employeeFor($request);
+
+        abort_unless($timesheet->employee_id === $employee->id, 403);
+        abort_unless($timesheet->source === 'desktop' && filled($timesheet->desktop_uuid), 404);
+
+        $timesheet->load('project', 'task', 'department', 'logs');
+
+        return view('employee-portal.timesheet-show', [
+            'employee' => $employee,
+            'timesheet' => $timesheet,
+        ]);
+    }
+
     private function employeeFor(Request $request): Employee
     {
-        return $request->user()->employee()->firstOrFail();
+        $employee = $request->user()?->employee()->first();
+        abort_unless($employee !== null, 403, 'No employee profile is linked to your user account.');
+
+        return $employee;
     }
 
     private function storeProfilePhoto($file, Employee $employee): string

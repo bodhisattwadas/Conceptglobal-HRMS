@@ -5,16 +5,18 @@
 
     <div class="oh-page-title">
         <h1>Attendances</h1>
-        <form method="get" action="{{ route('attendance.records') }}" class="oh-searchbar">
-            @if ($month !== '')
-                <input type="hidden" name="month" value="{{ $month }}">
-            @endif
-            @if ($lateOnly)
-                <input type="hidden" name="late_only" value="1">
-            @endif
-            <input class="form-control form-control-sm" name="search" value="{{ $search }}" placeholder="Search employee...">
-            <button type="submit" class="btn btn-sm btn-link text-dark p-0"><i class="bi bi-search"></i></button>
-        </form>
+        @if ($isSuperAdmin)
+            <form method="get" action="{{ route('attendance.records') }}" class="oh-searchbar">
+                @if ($month !== '')
+                    <input type="hidden" name="month" value="{{ $month }}">
+                @endif
+                @if ($lateOnly)
+                    <input type="hidden" name="late_only" value="1">
+                @endif
+                <input class="form-control form-control-sm" name="search" value="{{ $search }}" placeholder="Search employee...">
+                <button type="submit" class="btn btn-sm btn-link text-dark p-0"><i class="bi bi-search"></i></button>
+            </form>
+        @endif
     </div>
 
     <div class="oh-actions">

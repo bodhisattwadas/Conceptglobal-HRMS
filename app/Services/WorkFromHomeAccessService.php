@@ -16,7 +16,9 @@ class WorkFromHomeAccessService
 
     public function canRequest(User $user): bool
     {
-        return $user->isSuperAdmin() || $user->hasAnyModulePermission(['wfh.request', 'wfh.manage']);
+        return $user->isSuperAdmin()
+            || $user->hasAnyModulePermission(['wfh.request', 'wfh.manage'])
+            || ($user->isEmployee() && (bool) $user->employee?->is_active);
     }
 
     public function canApprove(User $user): bool
@@ -36,19 +38,21 @@ class WorkFromHomeAccessService
 
     public function canAccess(User $user): bool
     {
-        return $user->isSuperAdmin() || $user->hasAnyModulePermission([
-            'wfh.request',
-            'wfh.team.view',
-            'wfh.approve',
-            'wfh.manage',
-            'wfh.report',
-        ]);
+        return $user->isSuperAdmin()
+            || $user->hasAnyModulePermission([
+                'wfh.request',
+                'wfh.team.view',
+                'wfh.approve',
+                'wfh.manage',
+                'wfh.report',
+            ])
+            || ($user->isEmployee() && (bool) $user->employee?->is_active);
     }
 
     public function isSrManagerOf(User $user, Employee $employee): bool
     {
         $manager = $this->employee($user);
-        if (! $manager) {
+        if (! $manager || $manager->id === $employee->id) {
             return false;
         }
 
@@ -65,6 +69,15 @@ class WorkFromHomeAccessService
     public function canApproveRequest(User $user, LeaveRequest $request): bool
     {
         if (! $this->canApprove($user)) {
+            return false;
+        }
+
+        if ($user->isSuperAdmin()) {
+            return true;
+        }
+
+        $actorEmployee = $this->employee($user);
+        if ($actorEmployee !== null && (int) $request->employee_id === (int) $actorEmployee->id) {
             return false;
         }
 

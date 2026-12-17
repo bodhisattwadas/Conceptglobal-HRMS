@@ -204,13 +204,18 @@ class LeaveController extends Controller
         $isSuperAdmin = $user?->isSuperAdmin() ?? false;
 
         if (! $isSuperAdmin) {
-            $ownEmployee = $user?->employee;
+            $ownEmployee = $user?->employee?->loadMissing('workInformation');
             abort_unless($ownEmployee, 403, 'No employee profile is linked to your user account.');
             $employees = collect([$ownEmployee]);
             $selectedEmployeeId = $ownEmployee->id;
+            $ownCompanyId = $ownEmployee->workInformation?->company_id;
+            $companies = $ownCompanyId
+                ? Company::whereKey($ownCompanyId)->orderBy('name')->get()
+                : collect();
         } else {
-            $employees = Employee::active()->orderBy('first_name')->get();
+            $employees = Employee::with('workInformation')->active()->orderBy('first_name')->get();
             $selectedEmployeeId = (int) $request->integer('employee_id', $employees->first()?->id);
+            $companies = Company::orderBy('name')->get();
         }
 
         return view('leaves.create-request', [
@@ -222,8 +227,9 @@ class LeaveController extends Controller
                 ->where(fn ($query) => $query->whereNull('code')->where('name', '!=', 'Work From Home'))
                 ->orWhere(fn ($query) => $query->whereNotNull('code')->where('code', '!=', LeaveType::WORK_FROM_HOME_CODE))
                 ->orderBy('name')->get(),
-            'companies' => Company::orderBy('name')->get(),
+            'companies' => $companies,
             'settings' => $this->leaveSettings(),
+            'isSuperAdmin' => $isSuperAdmin,
         ]);
     }
 
@@ -234,14 +240,14 @@ class LeaveController extends Controller
         $ownEmployee = null;
 
         if (! $isSuperAdmin) {
-            $ownEmployee = $user?->employee;
+            $ownEmployee = $user?->employee?->loadMissing('workInformation');
             abort_unless($ownEmployee, 403, 'No employee profile is linked to your user account.');
         }
 
         $data = $request->validate([
             'employee_id' => $isSuperAdmin ? ['required', 'exists:employees,id'] : ['nullable'],
             'leave_type_id' => ['required', 'exists:leave_types,id'],
-            'company_id' => ['nullable', 'exists:companies,id'],
+            'company_id' => $isSuperAdmin ? ['nullable', 'exists:companies,id'] : ['nullable'],
             'from_date' => ['required', 'date'],
             'to_date' => ['required', 'date', 'after_or_equal:from_date'],
             'description' => ['nullable', 'string'],
@@ -249,6 +255,7 @@ class LeaveController extends Controller
 
         if (! $isSuperAdmin && $ownEmployee) {
             $data['employee_id'] = $ownEmployee->id;
+            $data['company_id'] = $ownEmployee->workInformation?->company_id;
         }
 
         $leaveType = LeaveType::findOrFail($data['leave_type_id']);
@@ -259,10 +266,30 @@ class LeaveController extends Controller
         }
 
         $timezone = $this->businessTimezone();
-        $fromDate = Carbon::parse($data['from_date'], $timezone)->toDateString();
-        $toDate = Carbon::parse($data['to_date'], $timezone)->toDateString();
+        $fromCarbon = Carbon::parse($data['from_date'], $timezone)->startOfDay();
+        $toCarbon = Carbon::parse($data['to_date'], $timezone)->startOfDay();
+        $fromDate = $fromCarbon->toDateString();
+        $toDate = $toCarbon->toDateString();
+
+        $weekendErrors = [];
+        if ($fromCarbon->isWeekend()) {
+            $weekendErrors['from_date'] = 'Saturdays and Sundays are excluded from leave requests. Please select a weekday (Monday to Friday).';
+        }
+        if ($toCarbon->isWeekend()) {
+            $weekendErrors['to_date'] = 'Saturdays and Sundays are excluded from leave requests. Please select a weekday (Monday to Friday).';
+        }
+        if ($weekendErrors !== []) {
+            throw ValidationException::withMessages($weekendErrors);
+        }
+
         $days = $this->durationDays($fromDate, $toDate);
-        $year = $this->leaveBalance->financialYearForDate(Carbon::parse($fromDate, $timezone));
+        if ($days <= 0) {
+            throw ValidationException::withMessages([
+                'from_date' => 'Please select at least one working day (Monday to Friday). Saturdays and Sundays are excluded from leave requests.',
+            ]);
+        }
+
+        $year = $this->leaveBalance->financialYearForDate($fromCarbon);
         $settings = $this->leaveSettings();
 
         $requestModel = DB::transaction(function () use ($request, $data, $leaveType, $fromDate, $toDate, $days, $year, $settings): LeaveRequest {
@@ -566,7 +593,20 @@ class LeaveController extends Controller
         $from = Carbon::parse($fromDate)->startOfDay();
         $to = Carbon::parse($toDate)->startOfDay();
 
-        return $from->diffInDays($to) + 1;
+        if ($to->lt($from)) {
+            return 0;
+        }
+
+        $workingDays = 0;
+        $cursor = $from->copy();
+        while ($cursor->lte($to)) {
+            if (! $cursor->isWeekend()) {
+                $workingDays++;
+            }
+            $cursor->addDay();
+        }
+
+        return $workingDays;
     }
 
     private function annualEntitlement(Employee $employee): float

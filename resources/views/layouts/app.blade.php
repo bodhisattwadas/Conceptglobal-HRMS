@@ -205,10 +205,20 @@
             @elseif(auth()->check())
                 @php
                     $hasPayrollAdminPermission = auth()->user()?->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']) ?? false;
+                    $isActiveEmployee = (auth()->user()?->isEmployee() ?? false) && (bool) auth()->user()?->employee?->is_active;
+                    $hasWfhPermission = auth()->user()?->hasAnyModulePermission(['wfh.request', 'wfh.team.view', 'wfh.approve', 'wfh.manage', 'wfh.report']) ?? false;
+                    $hasWfhTeamOrAdminPermission = auth()->user()?->hasAnyModulePermission(['wfh.team.view', 'wfh.approve', 'wfh.manage', 'wfh.report']) ?? false;
+                    $wfhHref = (auth()->user()?->hasModulePermission('wfh.request') || ($isActiveEmployee && ! $hasWfhTeamOrAdminPermission))
+                        ? route('work-from-home.my-requests')
+                        : route('work-from-home.requests');
                 @endphp
                 <a href="{{ route('employee.dashboard') }}" @class(['active' => request()->routeIs('employee.dashboard') || request()->routeIs('employee.profile.*')])>
                     <i class="bi bi-speedometer2"></i>
                     My Dashboard
+                </a>
+                <a href="{{ route('employee.timesheets.index') }}" @class(['active' => request()->routeIs('employee.timesheets.*')])>
+                    <i class="bi bi-clock-history"></i>
+                    My Timesheets
                 </a>
                 <a href="{{ route('employee.payslips.index') }}" @class(['active' => request()->routeIs('employee.payslips.*')])>
                     <i class="bi bi-receipt"></i>
@@ -222,8 +232,8 @@
                     <i class="bi bi-briefcase"></i>
                     Leave
                 </a>
-                @if(auth()->user()?->hasAnyModulePermission(['wfh.request', 'wfh.team.view', 'wfh.approve', 'wfh.manage', 'wfh.report']))
-                    <a href="{{ auth()->user()->hasModulePermission('wfh.request') ? route('work-from-home.my-requests') : route('work-from-home.requests') }}" @class(['active' => request()->routeIs('work-from-home.*')])>
+                @if($isActiveEmployee || $hasWfhPermission)
+                    <a href="{{ $wfhHref }}" @class(['active' => request()->routeIs('work-from-home.*')])>
                         <i class="bi bi-house-check"></i>
                         Work From Home
                     </a>

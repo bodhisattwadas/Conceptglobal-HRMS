@@ -2,11 +2,59 @@
 
 @section('content')
 @php
+    $work = $employee->workInformation;
     $documentTypes = $documentTypes ?? [];
     $relatedDocs = collect($employee->related_document_paths ?? [])->map(function ($doc) {
         return is_array($doc) ? $doc : ['type' => 'Document', 'name' => basename((string) $doc), 'path' => (string) $doc];
     });
 @endphp
+
+<div class="card table-card mb-4">
+    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <span class="fw-semibold">Work Information (Read-Only)</span>
+        <span class="text-secondary small">Contact HR/Admin to update work details.</span>
+    </div>
+    <div class="card-body">
+        <div class="row g-3 small">
+            <div class="col-md-4 col-lg-3">
+                <div class="text-secondary">Badge ID</div>
+                <div class="fw-semibold">{{ $employee->badge_id ?: '-' }}</div>
+            </div>
+            <div class="col-md-4 col-lg-3">
+                <div class="text-secondary">Department</div>
+                <div class="fw-semibold">{{ $work?->department?->name ?? '-' }}</div>
+            </div>
+            <div class="col-md-4 col-lg-3">
+                <div class="text-secondary">Job Position</div>
+                <div class="fw-semibold">{{ $work?->jobPosition?->name ?? '-' }}</div>
+            </div>
+            <div class="col-md-4 col-lg-3">
+                <div class="text-secondary">Reporting Manager</div>
+                <div class="fw-semibold">{{ $work?->reportingManager?->full_name ?? '-' }}</div>
+            </div>
+            <div class="col-md-4 col-lg-3">
+                <div class="text-secondary">Date Joining</div>
+                <div class="fw-semibold">{{ $work?->date_joining?->format('d/m/Y') ?? '-' }}</div>
+            </div>
+            <div class="col-md-4 col-lg-3">
+                <div class="text-secondary">Employment Type</div>
+                <div class="fw-semibold">{{ $work?->employment_type ?? '-' }}</div>
+            </div>
+            <div class="col-md-4 col-lg-3">
+                <div class="text-secondary">Work Location</div>
+                <div class="fw-semibold">{{ $work?->work_location ?? '-' }}</div>
+            </div>
+            <div class="col-md-4 col-lg-3">
+                <div class="text-secondary">Working Hours</div>
+                <div class="fw-semibold">{{ $work?->working_hours ?? '-' }}</div>
+            </div>
+            <div class="col-md-4 col-lg-3">
+                <div class="text-secondary">Work Email</div>
+                <div class="fw-semibold">{{ $work?->email ?? '-' }}</div>
+            </div>
+        </div>
+    </div>
+</div>
 
 <form method="post" action="{{ route('employee.profile.update') }}" enctype="multipart/form-data">
     @csrf
@@ -47,6 +95,31 @@
                         <div class="col-md-6">
                             <label class="form-label">Date of Birth</label>
                             <input name="date_of_birth" type="date" value="{{ old('date_of_birth', $employee->date_of_birth?->format('Y-m-d')) }}" class="form-control">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Marital Status</label>
+                            <select name="marital_status" class="form-select">
+                                <option value="">Select</option>
+                                @foreach (['single' => 'Single', 'married' => 'Married', 'divorced' => 'Divorced'] as $value => $label)
+                                    <option value="{{ $value }}" @selected(old('marital_status', $employee->marital_status) === $value)>{{ $label }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Qualification</label>
+                            <input name="qualification" value="{{ old('qualification', $employee->qualification) }}" class="form-control">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">Emergency Contact Name</label>
+                            <input name="emergency_contact_name" value="{{ old('emergency_contact_name', $employee->emergency_contact_name) }}" class="form-control">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">Emergency Contact</label>
+                            <input name="emergency_contact" value="{{ old('emergency_contact', $employee->emergency_contact) }}" class="form-control">
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label">Emergency Contact Relation</label>
+                            <input name="emergency_contact_relation" value="{{ old('emergency_contact_relation', $employee->emergency_contact_relation) }}" class="form-control">
                         </div>
                         <div class="col-12">
                             <label class="form-label">Address</label>

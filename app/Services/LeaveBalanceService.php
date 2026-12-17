@@ -6,10 +6,9 @@ use App\Models\Employee;
 use App\Models\LeaveDeduction;
 use App\Models\LeaveRequest;
 use App\Models\LeaveSetting;
-use App\Models\PayrollContract;
-use App\Models\PayrollSalaryRule;
 use App\Models\PayrollSalaryStructure;
 use App\Models\PayrollSetting;
+use App\Services\Payroll\EmployeeSalaryResolver;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -17,6 +16,10 @@ use Illuminate\Support\Facades\Route;
 
 class LeaveBalanceService
 {
+    public function __construct(
+        private readonly ?EmployeeSalaryResolver $salaryResolver = null,
+    ) {}
+
     public function financialYearForDate(CarbonInterface $date): int
     {
         $localDate = $date->copy()->timezone($this->businessTimezone());
@@ -214,100 +217,39 @@ class LeaveBalanceService
 
     private function resolveMonthlyGross(Employee $employee): float
     {
+        $resolver = $this->salaryResolver ?? app(EmployeeSalaryResolver::class);
+        $now = $this->businessNow();
+        $contract = $resolver->activeContract($employee, $now, $now);
+        $basicSalary = $resolver->resolveBasicSalary($employee, $contract);
+
         $payrollEarnings = $employee->additional_info['payroll_earnings'] ?? null;
 
         if (is_array($payrollEarnings) && $payrollEarnings !== []) {
-            $sum = 0.0;
+            $rows = array_map(
+                fn (array $row): array => [
+                    'name' => (string) ($row['name'] ?? $row[0] ?? ''),
+                    'amount' => (float) ($row['amount'] ?? $row[1] ?? 0),
+                ],
+                array_filter($payrollEarnings, 'is_array'),
+            );
+            $rows = $resolver->applyBasicSalaryToEarnings($rows, $basicSalary);
 
-            foreach ($payrollEarnings as $row) {
-                if (is_array($row)) {
-                    $sum += (float) ($row['amount'] ?? $row[1] ?? 0);
-                }
-            }
-
-            return round($sum, 2);
+            return round(array_sum(array_column($rows, 'amount')), 2);
         }
-
-        $today = $this->businessNow()->toDateString();
-
-        $contract = PayrollContract::query()
-            ->where('employee_id', $employee->id)
-            ->where(function ($query) use ($today): void {
-                $query->whereNull('start_date')
-                    ->orWhereDate('start_date', '<=', $today);
-            })
-            ->where(function ($query) use ($today): void {
-                $query->whereNull('end_date')
-                    ->orWhereDate('end_date', '>=', $today);
-            })
-            ->whereNotIn('state', ['cancelled', 'expired'])
-            ->orderByDesc('start_date')
-            ->orderByDesc('id')
-            ->first();
 
         $reference = $contract?->salary_structure ?: ($employee->additional_info['salary_structure_reference'] ?? null);
 
         $structure = $reference
-            ? PayrollSalaryStructure::with('structureRules.rule')
-                ->where(function ($query) use ($reference): void {
-                    $query->where('reference', $reference)->orWhere('name', $reference);
-                })
-                ->first()
+            ? $resolver->findStructure($reference)
             : PayrollSalaryStructure::with('structureRules.rule')
                 ->orderByRaw("CASE WHEN reference = 'EYO-STD' THEN 0 ELSE 1 END")
                 ->orderBy('id')
                 ->first();
 
-        $amountsByCode = [];
-        $monthlyGross = 0.0;
+        $rules = $resolver->effectiveRules($structure);
+        $evaluated = $resolver->evaluateRules($rules, $basicSalary);
 
-        if ($structure) {
-            $structureRules = $structure->structureRules()->where('active', true)->get();
-
-            foreach ($structureRules as $structureRule) {
-                $rule = $structureRule->rule;
-                if (! $rule) {
-                    continue;
-                }
-
-                $calculationType = $structureRule->calculation_type ?? $rule->calculation_type;
-                $fixedAmount = $structureRule->fixed_amount ?? $rule->fixed_amount;
-                $percentage = $structureRule->percentage ?? $rule->percentage;
-                $baseRuleCode = $structureRule->base_rule_code ?? $rule->base_rule_code;
-
-                $amount = $calculationType === 'percentage'
-                    ? round(($amountsByCode[strtoupper((string) $baseRuleCode)] ?? 0.0) * ((float) $percentage / 100), 2)
-                    : round((float) $fixedAmount, 2);
-
-                $amountsByCode[strtoupper((string) $rule->code)] = $amount;
-
-                if ($rule->appears_on_payslip && ! in_array($rule->component_type, ['deduction', 'employer_contribution'], true)) {
-                    $monthlyGross += $amount;
-                }
-            }
-
-            return round($monthlyGross, 2);
-        }
-
-        $rules = PayrollSalaryRule::query()
-            ->where('active', true)
-            ->orderBy('sequence')
-            ->orderBy('id')
-            ->get();
-
-        foreach ($rules as $rule) {
-            $amount = $rule->calculation_type === 'percentage'
-                ? round(($amountsByCode[strtoupper((string) $rule->base_rule_code)] ?? 0.0) * ((float) $rule->percentage / 100), 2)
-                : round((float) $rule->fixed_amount, 2);
-
-            $amountsByCode[strtoupper((string) $rule->code)] = $amount;
-
-            if ($rule->appears_on_payslip && ! in_array($rule->component_type, ['deduction', 'employer_contribution'], true)) {
-                $monthlyGross += $amount;
-            }
-        }
-
-        return round($monthlyGross, 2);
+        return round((float) array_sum(array_column($evaluated['earnings'], 'amount')), 2);
     }
 
     private function businessTimezone(): string

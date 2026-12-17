@@ -30,6 +30,7 @@
                     @endforeach
                 </select>
                 <label>Salary Structure Type</label><input name="salary_structure_type" value="Employee">
+                <label>Basic Salary</label><input type="number" step="0.01" min="0" name="basic_salary" value="{{ old('basic_salary') }}" placeholder="Optional override">
                 <label>Working Schedule</label><input name="working_schedule" value="Standard 40 Hours/week/Monthly">
                 <label>HR Responsible</label><input name="hr_responsible" value="{{ old('hr_responsible', auth()->user()?->name ?? '') }}">
             </div>
