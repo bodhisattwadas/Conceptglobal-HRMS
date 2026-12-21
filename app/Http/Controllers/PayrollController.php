@@ -617,7 +617,7 @@ class PayrollController extends Controller
         }
 
         $slip = $payslip->calculation_snapshot;
-        $slip['company'] = $snapshots->companyHeader($payslip->employee);
+        $slip['company'] = $snapshots->resolveCompanyHeaderForSnapshot($payslip, $slip);
 
         $pdf = Pdf::loadView('payroll.payslip-pdf', [
             'payslip' => $payslip,

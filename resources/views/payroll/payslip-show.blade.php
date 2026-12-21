@@ -113,15 +113,19 @@
         <div class="table-responsive mb-3">
             <table class="loan-table">
                 <tbody>
-                    @foreach(array_keys($left) as $index => $label)
-                        @php($rightLabel = array_keys($right)[$index] ?? '')
+                    @php($leftKeys = array_keys($left))
+                    @php($rightKeys = array_keys($right))
+                    @php($empRowCount = max(count($leftKeys), count($rightKeys)))
+                    @for($index = 0; $index < $empRowCount; $index++)
+                        @php($label = $leftKeys[$index] ?? '')
+                        @php($rightLabel = $rightKeys[$index] ?? '')
                         <tr>
                             <th style="width: 24%;">{{ $label }}</th>
-                            <td style="width: 26%;">{{ $left[$label] ?? '' }}</td>
+                            <td style="width: 26%;">{{ $label !== '' ? ($left[$label] ?? '') : '' }}</td>
                             <th style="width: 24%;">{{ $rightLabel }}</th>
-                            <td style="width: 26%;">{{ $right[$rightLabel] ?? '' }}</td>
+                            <td style="width: 26%;">{{ $rightLabel !== '' ? ($right[$rightLabel] ?? '') : '' }}</td>
                         </tr>
-                    @endforeach
+                    @endfor
                 </tbody>
             </table>
         </div>

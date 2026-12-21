@@ -120,7 +120,7 @@ class PayrollPayslipController extends Controller
             'date_from' => ['required', 'date'],
             'date_to' => ['required', 'date', 'after_or_equal:date_from'],
             'notes' => ['nullable', 'string', 'max:2000'],
-            'action' => ['nullable', 'in:draft,compute'],
+            'action' => ['nullable', 'in:draft,compute,compute_edit'],
         ]);
 
         $dateFrom = Carbon::parse($validated['date_from'])->toDateString();
@@ -208,7 +208,7 @@ class PayrollPayslipController extends Controller
                 'status' => 'draft',
             ]);
 
-            if (($validated['action'] ?? 'draft') === 'compute') {
+            if (in_array($validated['action'] ?? 'draft', ['compute', 'compute_edit'], true)) {
                 $snapshots->persist($payslip);
                 $payslip->forceFill(['status' => 'computed'])->save();
             }
@@ -223,6 +223,10 @@ class PayrollPayslipController extends Controller
 
             return $payslip;
         });
+
+        if (($validated['action'] ?? 'draft') === 'compute_edit') {
+            return redirect()->route('payroll.payslips.edit', $payslip)->with('status', 'Payslip created. You can now edit every field.');
+        }
 
         return redirect()->route('payroll.payslips.show', $payslip)->with('status', 'Payslip created.');
     }
@@ -270,7 +274,12 @@ class PayrollPayslipController extends Controller
             'mode' => 'edit',
             'payslip' => $payslip,
             'employees' => Employee::with('workInformation.department')->orderBy('first_name')->orderBy('last_name')->get(),
-            'batches' => PayrollPayslipBatch::orderByDesc('date_from')->orderByDesc('id')->get(),
+            'batches' => PayrollPayslipBatch::query()
+                ->whereIn('state', ['draft', 'computed'])
+                ->when($payslip->payroll_payslip_batch_id, fn ($q) => $q->orWhere('id', $payslip->payroll_payslip_batch_id))
+                ->orderByDesc('date_from')
+                ->orderByDesc('id')
+                ->get(),
             'snapshot' => $snapshot,
         ]);
     }
@@ -282,7 +291,7 @@ class PayrollPayslipController extends Controller
             $request->merge(['reference' => trim($rawReference)]);
         }
 
-        foreach (['earnings', 'deductions', 'employer_contributions'] as $componentKey) {
+        foreach (['earnings', 'deductions', 'employer_contributions', 'ytd_earnings', 'ytd_deductions'] as $componentKey) {
             if ($request->has($componentKey) && is_array($request->input($componentKey))) {
                 $filtered = array_values(array_filter(
                     $request->input($componentKey),
@@ -303,7 +312,55 @@ class PayrollPayslipController extends Controller
             }
         }
 
+        if ($request->has('miscellaneous') && is_array($request->input('miscellaneous'))) {
+            $filteredMisc = array_values(array_filter(
+                $request->input('miscellaneous'),
+                function ($row): bool {
+                    if (! is_array($row)) {
+                        return false;
+                    }
+
+                    $label = trim((string) ($row['label'] ?? ''));
+                    $amount = $row['amount'] ?? null;
+                    $amountBlank = $amount === null || (is_string($amount) && trim($amount) === '');
+
+                    return ! ($label === '' && $amountBlank);
+                }
+            ));
+
+            $request->merge(['miscellaneous' => $filteredMisc]);
+        }
+
+        if ($request->has('leave_rows') && is_array($request->input('leave_rows'))) {
+            $filteredLeaves = array_values(array_filter(
+                $request->input('leave_rows'),
+                function ($row): bool {
+                    if (! is_array($row)) {
+                        return false;
+                    }
+
+                    if (trim((string) ($row['type'] ?? '')) !== '') {
+                        return true;
+                    }
+
+                    foreach (['eligible', 'carried_forward', 'availed', 'previous_used', 'total_availed', 'closing_balance'] as $field) {
+                        $value = $row[$field] ?? null;
+                        if ($value !== null && (! is_string($value) || trim($value) !== '')) {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                }
+            ));
+
+            $request->merge(['leave_rows' => $filteredLeaves]);
+        }
+
         $validated = $request->validate([
+            'employee_id' => ['sometimes', 'required', 'integer', 'exists:employees,id'],
+            'payroll_payslip_batch_id' => ['nullable', 'integer', 'exists:payroll_payslip_batches,id'],
+            'batch_submitted' => ['nullable', 'boolean'],
             'reference' => ['required', 'string', 'max:60', Rule::unique('payroll_payslips', 'reference')->ignore($payslip->id)],
             'name' => ['required', 'string', 'max:180'],
             'date_from' => ['required', 'date'],
@@ -312,6 +369,32 @@ class PayrollPayslipController extends Controller
             'action' => ['nullable', 'in:save,recompute'],
             'recompute_from_rules' => ['nullable', 'boolean'],
             'components_submitted' => ['nullable', 'boolean'],
+
+            'company' => ['nullable', 'array'],
+            'company.name' => ['nullable', 'string', 'max:180'],
+            'company.address' => ['nullable', 'string', 'max:500'],
+            'company.logo_text' => ['nullable', 'string', 'max:20'],
+            'company.use_text_logo' => ['nullable', 'boolean'],
+
+            'currency' => ['nullable', 'array'],
+            'currency.code' => ['nullable', 'string', 'max:10'],
+            'currency.symbol' => ['nullable', 'string', 'max:10'],
+
+            'period' => ['nullable', 'array'],
+            'period.title' => ['nullable', 'string', 'max:180'],
+            'period.from' => ['nullable', 'string', 'max:40'],
+            'period.to' => ['nullable', 'string', 'max:40'],
+            'period.fy_heading' => ['nullable', 'string', 'max:180'],
+
+            'footer' => ['nullable', 'string', 'max:500'],
+
+            'employee_details_manual' => ['nullable', 'boolean'],
+            'employee_details' => ['nullable', 'array'],
+            'employee_details.left' => ['nullable', 'array'],
+            'employee_details.left.*' => ['nullable', 'string', 'max:255'],
+            'employee_details.right' => ['nullable', 'array'],
+            'employee_details.right.*' => ['nullable', 'string', 'max:255'],
+
             'earnings' => ['nullable', 'array'],
             'earnings.*.name' => ['required_with:earnings.*.amount', 'string', 'max:120'],
             'earnings.*.amount' => ['required_with:earnings.*.name', 'numeric', 'min:0'],
@@ -321,8 +404,56 @@ class PayrollPayslipController extends Controller
             'employer_contributions' => ['nullable', 'array'],
             'employer_contributions.*.name' => ['required_with:employer_contributions.*.amount', 'string', 'max:120'],
             'employer_contributions.*.amount' => ['required_with:employer_contributions.*.name', 'numeric', 'min:0'],
+
             'attendance' => ['nullable', 'array'],
             'attendance.*' => ['nullable', 'numeric', 'min:0'],
+
+            'leave_rows_submitted' => ['nullable', 'boolean'],
+            'leave_rows' => ['nullable', 'array'],
+            'leave_rows.*.type' => ['required_with:leave_rows.*.eligible,leave_rows.*.carried_forward,leave_rows.*.availed,leave_rows.*.previous_used,leave_rows.*.total_availed,leave_rows.*.closing_balance', 'string', 'max:60'],
+            'leave_rows.*.eligible' => ['nullable', 'numeric', 'min:0'],
+            'leave_rows.*.carried_forward' => ['nullable', 'numeric', 'min:0'],
+            'leave_rows.*.availed' => ['nullable', 'numeric', 'min:0'],
+            'leave_rows.*.previous_used' => ['nullable', 'numeric', 'min:0'],
+            'leave_rows.*.total_availed' => ['nullable', 'numeric', 'min:0'],
+            'leave_rows.*.closing_balance' => ['nullable', 'numeric', 'min:0'],
+
+            'totals' => ['nullable', 'array'],
+            'totals.gross_earnings' => ['nullable', 'numeric'],
+            'totals.total_deductions' => ['nullable', 'numeric'],
+            'totals.net_pay' => ['nullable', 'numeric'],
+            'totals.net_pay_words' => ['nullable', 'string', 'max:255'],
+            'totals.employer_contribution' => ['nullable', 'numeric'],
+            'totals.total_ctc' => ['nullable', 'numeric'],
+            'totals.total_ctc_words' => ['nullable', 'string', 'max:255'],
+            'totals_manual' => ['nullable', 'array'],
+            'totals_manual.*' => ['nullable', 'boolean'],
+            'totals_baseline' => ['nullable', 'array'],
+            'totals_baseline.*' => ['nullable', 'string', 'max:255'],
+
+            'miscellaneous_submitted' => ['nullable', 'boolean'],
+            'miscellaneous_manual' => ['nullable', 'boolean'],
+            'miscellaneous' => ['nullable', 'array'],
+            'miscellaneous.*.label' => ['required_with:miscellaneous.*.amount', 'string', 'max:120'],
+            'miscellaneous.*.amount' => ['required_with:miscellaneous.*.label', 'numeric'],
+
+            'ytd_submitted' => ['nullable', 'boolean'],
+            'ytd_manual' => ['nullable', 'boolean'],
+            'ytd_earnings' => ['nullable', 'array'],
+            'ytd_earnings.*.name' => ['required_with:ytd_earnings.*.amount', 'string', 'max:120'],
+            'ytd_earnings.*.amount' => ['required_with:ytd_earnings.*.name', 'numeric', 'min:0'],
+            'ytd_deductions' => ['nullable', 'array'],
+            'ytd_deductions.*.name' => ['required_with:ytd_deductions.*.amount', 'string', 'max:120'],
+            'ytd_deductions.*.amount' => ['required_with:ytd_deductions.*.name', 'numeric', 'min:0'],
+            'ytd_totals' => ['nullable', 'array'],
+            'ytd_totals.gross_earnings' => ['nullable', 'numeric'],
+            'ytd_totals.gross_deductions' => ['nullable', 'numeric'],
+            'ytd_totals.net_pay' => ['nullable', 'numeric'],
+            'ytd_totals.net_pay_words' => ['nullable', 'string', 'max:255'],
+            'ytd_totals_manual' => ['nullable', 'array'],
+            'ytd_totals_manual.*' => ['nullable', 'boolean'],
+            'ytd_totals_baseline' => ['nullable', 'array'],
+            'ytd_totals_baseline.*' => ['nullable', 'string', 'max:255'],
         ]);
 
         $newDateFrom = Carbon::parse($validated['date_from'])->toDateString();
@@ -338,22 +469,53 @@ class PayrollPayslipController extends Controller
                 return true;
             }
 
-            if ($lockedPayslip->batch) {
-                if ($lockedPayslip->batch->date_from && $newDateFrom < $lockedPayslip->batch->date_from->toDateString()) {
+            $targetEmployeeId = array_key_exists('employee_id', $validated)
+                ? (int) $validated['employee_id']
+                : $lockedPayslip->employee_id;
+
+            $batchSubmitted = $request->boolean('batch_submitted') || array_key_exists('payroll_payslip_batch_id', $validated);
+            $targetBatchId = $batchSubmitted
+                ? ($validated['payroll_payslip_batch_id'] ?? null)
+                : $lockedPayslip->payroll_payslip_batch_id;
+
+            $targetBatch = null;
+            if ($targetBatchId !== null) {
+                $targetBatch = PayrollPayslipBatch::query()->lockForUpdate()->findOrFail($targetBatchId);
+
+                if (! in_array($targetBatch->state, ['draft', 'computed'], true)) {
+                    throw ValidationException::withMessages([
+                        'payroll_payslip_batch_id' => 'Payslips can only be attached to draft or computed batches.',
+                    ]);
+                }
+
+                if ($targetBatch->date_from && $newDateFrom < $targetBatch->date_from->toDateString()) {
                     throw ValidationException::withMessages([
                         'date_from' => 'Payslip period must remain within the batch period.',
                     ]);
                 }
 
-                if ($lockedPayslip->batch->date_to && $newDateTo > $lockedPayslip->batch->date_to->toDateString()) {
+                if ($targetBatch->date_to && $newDateTo > $targetBatch->date_to->toDateString()) {
                     throw ValidationException::withMessages([
                         'date_to' => 'Payslip period must remain within the batch period.',
+                    ]);
+                }
+
+                $existsInBatch = PayrollPayslip::query()
+                    ->where('payroll_payslip_batch_id', $targetBatch->id)
+                    ->where('employee_id', $targetEmployeeId)
+                    ->where('id', '!=', $lockedPayslip->id)
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($existsInBatch) {
+                    throw ValidationException::withMessages([
+                        'employee_id' => 'A payslip for this employee already exists in the selected batch.',
                     ]);
                 }
             }
 
             $duplicatePeriod = PayrollPayslip::query()
-                ->where('employee_id', $lockedPayslip->employee_id)
+                ->where('employee_id', $targetEmployeeId)
                 ->where('id', '!=', $lockedPayslip->id)
                 ->whereDate('date_from', $newDateFrom)
                 ->whereDate('date_to', $newDateTo)
@@ -370,14 +532,26 @@ class PayrollPayslipController extends Controller
             $oldDateFrom = $lockedPayslip->date_from?->toDateString();
             $oldDateTo = $lockedPayslip->date_to?->toDateString();
             $datesChanged = $oldDateFrom !== $newDateFrom || $oldDateTo !== $newDateTo;
+            $employeeChanged = $targetEmployeeId !== $lockedPayslip->employee_id;
+
+            if ($employeeChanged) {
+                PayrollDeduction::query()
+                    ->where('payroll_payslip_id', $lockedPayslip->id)
+                    ->where('status', 'pending')
+                    ->update(['payroll_payslip_id' => null]);
+            }
 
             $lockedPayslip->forceFill([
+                'employee_id' => $targetEmployeeId,
+                'payroll_payslip_batch_id' => $targetBatchId,
                 'reference' => $validated['reference'],
                 'name' => trim($validated['name']),
                 'date_from' => $newDateFrom,
                 'date_to' => $newDateTo,
                 'notes' => $validated['notes'] ?? null,
             ])->save();
+
+            $lockedPayslip->load(['batch', 'employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail']);
 
             $shouldRecompute = ($validated['action'] ?? null) === 'recompute' || $request->boolean('recompute_from_rules');
 
@@ -390,7 +564,7 @@ class PayrollPayslipController extends Controller
                 $snapshots->persist($lockedPayslip);
                 $lockedPayslip->forceFill(['status' => 'computed'])->save();
             } else {
-                $snapshots->applyManualEdits($lockedPayslip, $validated, $datesChanged);
+                $snapshots->applyManualEdits($lockedPayslip, $validated, $datesChanged, $employeeChanged);
             }
 
             $lockedPayslip->refresh();
@@ -628,6 +802,8 @@ class PayrollPayslipController extends Controller
     private function auditSummary(PayrollPayslip $payslip): array
     {
         return [
+            'employee_id' => $payslip->employee_id,
+            'payroll_payslip_batch_id' => $payslip->payroll_payslip_batch_id,
             'reference' => $payslip->reference,
             'name' => $payslip->name,
             'date_from' => $payslip->date_from?->toDateString(),

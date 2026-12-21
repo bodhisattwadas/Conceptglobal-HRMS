@@ -45,13 +45,17 @@
     <table class="section">
         @php($left = $slip['employee']['left'] ?? [])
         @php($right = $slip['employee']['right'] ?? [])
-        @foreach(array_keys($left) as $index => $label)
-            @php($rightLabel = array_keys($right)[$index] ?? '')
+        @php($leftKeys = array_keys($left))
+        @php($rightKeys = array_keys($right))
+        @php($empRowCount = max(count($leftKeys), count($rightKeys)))
+        @for($index = 0; $index < $empRowCount; $index++)
+            @php($leftLabel = $leftKeys[$index] ?? '')
+            @php($rightLabel = $rightKeys[$index] ?? '')
             <tr>
-                <td class="label">{{ $label }}</td><td class="value">{{ $left[$label] }}</td>
-                <td class="label">{{ $rightLabel }}</td><td class="value">{{ $right[$rightLabel] ?? '' }}</td>
+                <td class="label">{{ $leftLabel }}</td><td class="value">{{ $leftLabel !== '' ? ($left[$leftLabel] ?? '') : '' }}</td>
+                <td class="label">{{ $rightLabel }}</td><td class="value">{{ $rightLabel !== '' ? ($right[$rightLabel] ?? '') : '' }}</td>
             </tr>
-        @endforeach
+        @endfor
     </table>
 
     <table class="section">
@@ -64,6 +68,12 @@
                 <td class="label">{{ $rightAttendance[$index] }}</td><td class="value">{{ $attendance[$rightAttendance[$index]] ?? '' }}</td>
             </tr>
         @endforeach
+        @if(array_key_exists('Timesheet Hours', $attendance) && $attendance['Timesheet Hours'] !== null && $attendance['Timesheet Hours'] !== '')
+            <tr>
+                <td class="label">Timesheet Hours</td>
+                <td colspan="3">{{ $attendance['Timesheet Hours'] }}</td>
+            </tr>
+        @endif
     </table>
 
     <table class="section">
@@ -115,6 +125,13 @@
         <tr class="bold"><td colspan="2">Net Pay</td><td colspan="2" class="amount">{{ number_format($slip['ytd_totals']['net_pay'] ?? 0, 2) }}</td></tr>
         <tr class="bold"><td colspan="4">In Words : {{ $currencySymbol }} {{ $slip['ytd_totals']['net_pay_words'] ?? '' }}</td></tr>
     </table>
+    @php($notes = $payslip->notes ?: ($slip['meta']['notes'] ?? null))
+    @if(! empty($notes))
+        <table class="section">
+            <tr class="heading"><td style="text-align: left;">Notes</td></tr>
+            <tr><td>{{ $notes }}</td></tr>
+        </table>
+    @endif
     <div class="notice">{{ $slip['footer'] ?? 'This is a computer generated payslip, does not require signature.' }}</div>
 </body>
 </html>

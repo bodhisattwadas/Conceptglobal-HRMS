@@ -1288,4 +1288,325 @@ class PayrollPayslipManagementTest extends TestCase
         $this->assertSame('closed', $batch->fresh()->state);
         $this->assertSame('done', $batchComputedSlip->fresh()->status);
     }
+
+    public function test_payslip_edit_allows_editing_every_field_including_header_employee_details_leave_totals_misc_ytd_and_footer(): void
+    {
+        $manager = $this->createUserWithRole('payroll.manage');
+        $approver = $this->createUserWithRole('payroll.approve');
+        $employeeUser = $this->createUserWithRole('employee');
+        $this->seedPayrollSettings();
+
+        $originalEmployee = $this->createEmployee('Original', 'Person', null, ['basic_salary' => 25000]);
+        $targetEmployee = $this->createEmployee('Target', 'Person', $employeeUser, ['basic_salary' => 30000]);
+        $duplicateOwner = $this->createEmployee('Duplicate', 'Owner', null, ['basic_salary' => 20000]);
+
+        PayrollPayslip::create([
+            'employee_id' => $duplicateOwner->id,
+            'reference' => 'DUP-PERIOD-REF',
+            'name' => 'Duplicate Owner Slip',
+            'date_from' => '2026-11-01',
+            'date_to' => '2026-11-30',
+            'status' => 'draft',
+        ]);
+
+        $draftBatch = PayrollPayslipBatch::create([
+            'name' => 'Editable November Batch',
+            'date_from' => '2026-11-01',
+            'date_to' => '2026-11-30',
+            'state' => 'draft',
+        ]);
+        $lockedBatch = PayrollPayslipBatch::create([
+            'name' => 'Closed November Batch',
+            'date_from' => '2026-11-01',
+            'date_to' => '2026-11-30',
+            'state' => 'closed',
+        ]);
+
+        // Create with action=compute_edit redirects straight to edit screen
+        $createResponse = $this->actingAs($manager)->post(route('payroll.payslips.store'), [
+            'employee_id' => $originalEmployee->id,
+            'date_from' => '2026-11-01',
+            'date_to' => '2026-11-30',
+            'action' => 'compute_edit',
+        ]);
+
+        $payslip = PayrollPayslip::where('employee_id', $originalEmployee->id)->firstOrFail();
+        $createResponse->assertRedirect(route('payroll.payslips.edit', $payslip));
+
+        // Edit page renders all 8 editable sections
+        $this->actingAs($manager)
+            ->get(route('payroll.payslips.edit', $payslip))
+            ->assertOk()
+            ->assertSee('1. Payslip Record')
+            ->assertSee('2. Company Header')
+            ->assertSee('3. Employee Details')
+            ->assertSee('4. Attendance Summary')
+            ->assertSee('5. Leave Summary')
+            ->assertSee('6. Earnings, Deductions')
+            ->assertSee('7. Employer Contributions')
+            ->assertSee('8. Year-to-Date (YTD) Summary')
+            ->assertSee('Timesheet Hours')
+            ->assertSee('Footer Notice');
+
+        // Reassigning employee to one that already has a slip in same period is rejected
+        $this->actingAs($manager)
+            ->put(route('payroll.payslips.update', $payslip), [
+                'employee_id' => $duplicateOwner->id,
+                'reference' => $payslip->reference,
+                'name' => $payslip->name,
+                'date_from' => '2026-11-01',
+                'date_to' => '2026-11-30',
+            ])
+            ->assertSessionHasErrors('date_from');
+
+        // Attaching to a closed batch is rejected
+        $this->actingAs($manager)
+            ->put(route('payroll.payslips.update', $payslip), [
+                'employee_id' => $targetEmployee->id,
+                'payroll_payslip_batch_id' => $lockedBatch->id,
+                'batch_submitted' => '1',
+                'reference' => $payslip->reference,
+                'name' => $payslip->name,
+                'date_from' => '2026-11-01',
+                'date_to' => '2026-11-30',
+            ])
+            ->assertSessionHasErrors('payroll_payslip_batch_id');
+
+        // Full update editing every single payslip section & field
+        $this->actingAs($manager)
+            ->put(route('payroll.payslips.update', $payslip), [
+                'employee_id' => $targetEmployee->id,
+                'payroll_payslip_batch_id' => $draftBatch->id,
+                'batch_submitted' => '1',
+                'reference' => 'FULL-EDIT-99',
+                'name' => 'Custom Full Edit Payslip',
+                'date_from' => '2026-11-01',
+                'date_to' => '2026-11-30',
+                'notes' => 'Custom full override note',
+                'company' => [
+                    'name' => 'Custom Override Corp',
+                    'address' => '42 Custom Street, Bengaluru',
+                    'logo_text' => 'COC',
+                    'use_text_logo' => '1',
+                ],
+                'currency' => [
+                    'code' => 'USD',
+                    'symbol' => '$',
+                ],
+                'period' => [
+                    'title' => 'Special November 2026 Payout',
+                    'from' => '01-Nov-2026',
+                    'to' => '30-Nov-2026',
+                    'fy_heading' => 'YTD Custom Heading FY26',
+                ],
+                'footer' => 'Custom approved footer statement.',
+                'employee_details_manual' => '1',
+                'employee_details' => [
+                    'left' => [
+                        'Employee Name' => 'Target Person Edited',
+                        "Father's Name" => 'Senior Person',
+                        'PAN' => 'ABCDE1234F',
+                        'PF A/c No' => 'PF-9988',
+                        'Designation' => 'Principal Engineer',
+                        'Gender' => 'Female',
+                        'Address (Permanent)' => '100 Residency Road',
+                        'E-Mail' => 'target.edited@example.test',
+                        'Aadhaar No.' => '1234-5678-9012',
+                    ],
+                    'right' => [
+                        'Employee Code' => 'EMP-999',
+                        'DOJ' => '01/04/2023',
+                        'Bank A/c No.' => '9876543210',
+                        'ESI A/c No' => 'ESI-4455',
+                        'Bank Name' => 'HDFC Bank',
+                        'Resignation Date' => '31/12/2026',
+                        'DOB' => '15/08/1995',
+                        'UAN' => '100200300400',
+                        'Mobile' => '+91-9999999999',
+                    ],
+                ],
+                'attendance' => [
+                    'Total Paid Days' => '30',
+                    'Paid Holidays' => '2',
+                    'LWP' => '1',
+                    'Present Days' => '22',
+                    'Weekly-Off' => '4',
+                    'Working Days' => '26',
+                    'Net Paid Days' => '29',
+                    'Paid Leaves' => '1',
+                    'Timesheet Hours' => '176.5',
+                ],
+                'leave_rows_submitted' => '1',
+                'leave_rows' => [
+                    [
+                        'type' => 'PL',
+                        'eligible' => '18',
+                        'carried_forward' => '3',
+                        'availed' => '2',
+                        'previous_used' => '4',
+                        'total_availed' => '6',
+                        'closing_balance' => '15',
+                    ],
+                    [
+                        'type' => 'SL',
+                        'eligible' => '6',
+                        'carried_forward' => '0',
+                        'availed' => '1',
+                        'previous_used' => '0',
+                        'total_availed' => '1',
+                        'closing_balance' => '5',
+                    ],
+                ],
+                'components_submitted' => '1',
+                'earnings' => [
+                    ['name' => 'BASIC', 'amount' => '35000'],
+                    ['name' => 'HRA', 'amount' => '15000'],
+                ],
+                'deductions' => [
+                    ['name' => 'TDS', 'amount' => '2500'],
+                ],
+                'employer_contributions' => [
+                    ['name' => 'EMPLOYER EPF', 'amount' => '1800'],
+                ],
+                'totals_manual' => [
+                    'gross_earnings' => '0',
+                    'total_deductions' => '0',
+                    'net_pay' => '1',
+                    'net_pay_words' => '1',
+                    'employer_contribution' => '0',
+                    'total_ctc' => '1',
+                    'total_ctc_words' => '1',
+                ],
+                'totals_baseline' => [
+                    'gross_earnings' => '25000.00',
+                    'total_deductions' => '0.00',
+                    'net_pay' => '25000.00',
+                    'net_pay_words' => 'Twenty Five Thousand Only',
+                    'employer_contribution' => '0.00',
+                    'total_ctc' => '25000.00',
+                    'total_ctc_words' => 'Twenty Five Thousand Only',
+                ],
+                'totals' => [
+                    'gross_earnings' => '25000.00',
+                    'total_deductions' => '0.00',
+                    'net_pay' => '47000.00',
+                    'net_pay_words' => 'Forty Seven Thousand Dollars Manual',
+                    'employer_contribution' => '0.00',
+                    'total_ctc' => '52000.00',
+                    'total_ctc_words' => 'Fifty Two Thousand Dollars Manual',
+                ],
+                'miscellaneous_submitted' => '1',
+                'miscellaneous_manual' => '1',
+                'miscellaneous' => [
+                    ['label' => 'MONTHLY CTC', 'amount' => '52000'],
+                    ['label' => 'CUSTOM PERK', 'amount' => '1250'],
+                ],
+                'ytd_submitted' => '1',
+                'ytd_manual' => '1',
+                'ytd_earnings' => [
+                    ['name' => 'BASIC', 'amount' => '280000'],
+                ],
+                'ytd_deductions' => [
+                    ['name' => 'TDS', 'amount' => '20000'],
+                ],
+                'ytd_totals_manual' => [
+                    'gross_earnings' => '0',
+                    'gross_deductions' => '0',
+                    'net_pay' => '1',
+                    'net_pay_words' => '1',
+                ],
+                'ytd_totals_baseline' => [
+                    'gross_earnings' => '0.00',
+                    'gross_deductions' => '0.00',
+                    'net_pay' => '0.00',
+                    'net_pay_words' => '',
+                ],
+                'ytd_totals' => [
+                    'gross_earnings' => '0.00',
+                    'gross_deductions' => '0.00',
+                    'net_pay' => '259500.00',
+                    'net_pay_words' => 'Two Lakh Fifty Nine Thousand Five Hundred Manual',
+                ],
+                'action' => 'save',
+            ])
+            ->assertRedirect(route('payroll.payslips.show', $payslip))
+            ->assertSessionHasNoErrors();
+
+        $payslip->refresh();
+        $snap = $payslip->calculation_snapshot;
+
+        $this->assertSame($targetEmployee->id, $payslip->employee_id);
+        $this->assertSame($draftBatch->id, $payslip->payroll_payslip_batch_id);
+        $this->assertSame('FULL-EDIT-99', $payslip->reference);
+        $this->assertSame('Custom Full Edit Payslip', $payslip->name);
+        $this->assertSame('Custom full override note', $payslip->notes);
+
+        $this->assertSame('Custom Override Corp', $snap['company']['name']);
+        $this->assertSame('42 Custom Street, Bengaluru', $snap['company']['address']);
+        $this->assertSame('COC', $snap['company']['logo_text']);
+        $this->assertTrue($snap['company']['use_text_logo']);
+        $this->assertSame('USD', $snap['currency']['code']);
+        $this->assertSame('$', $snap['currency']['symbol']);
+        $this->assertSame('Special November 2026 Payout', $snap['period']['title']);
+        $this->assertSame('01-Nov-2026', $snap['period']['from']);
+        $this->assertSame('30-Nov-2026', $snap['period']['to']);
+        $this->assertSame('YTD Custom Heading FY26', $snap['period']['fy_heading']);
+        $this->assertSame('Custom approved footer statement.', $snap['footer']);
+
+        $this->assertSame('Target Person Edited', $snap['employee']['left']['Employee Name']);
+        $this->assertSame('ABCDE1234F', $snap['employee']['left']['PAN']);
+        $this->assertSame('EMP-999', $snap['employee']['right']['Employee Code']);
+        $this->assertSame('HDFC Bank', $snap['employee']['right']['Bank Name']);
+
+        $this->assertEquals(176.5, $snap['attendance']['Timesheet Hours']);
+        $this->assertEquals(22, $snap['attendance']['Present Days']);
+        $this->assertCount(2, $snap['leave_rows']);
+        $this->assertSame('SL', $snap['leave_rows'][1]['type']);
+        $this->assertEquals(15, $snap['leave_rows'][0]['closing_balance']);
+
+        $this->assertEquals(50000.00, (float) $payslip->gross_earnings);
+        $this->assertEquals(2500.00, (float) $payslip->total_deductions);
+        $this->assertEquals(47000.00, (float) $payslip->net_pay);
+        $this->assertEquals(1800.00, (float) $payslip->employer_contribution);
+        $this->assertEquals(52000.00, (float) $payslip->total_ctc);
+        $this->assertSame('Forty Seven Thousand Dollars Manual', $snap['totals']['net_pay_words']);
+        $this->assertSame('Fifty Two Thousand Dollars Manual', $snap['totals']['total_ctc_words']);
+
+        $this->assertSame('CUSTOM PERK', $snap['miscellaneous'][1]['label']);
+        $this->assertEquals(1250.00, $snap['miscellaneous'][1]['amount']);
+
+        $this->assertEquals(280000.00, $snap['ytd_totals']['gross_earnings']);
+        $this->assertEquals(20000.00, $snap['ytd_totals']['gross_deductions']);
+        $this->assertEquals(259500.00, $snap['ytd_totals']['net_pay']);
+        $this->assertSame('Two Lakh Fifty Nine Thousand Five Hundred Manual', $snap['ytd_totals']['net_pay_words']);
+
+        // Show page, employee portal, and PDF downloads preserve all custom edits
+        $this->actingAs($manager)
+            ->get(route('payroll.payslips.show', $payslip))
+            ->assertOk()
+            ->assertSee('Custom Override Corp')
+            ->assertSee('Special November 2026 Payout')
+            ->assertSee('Target Person Edited')
+            ->assertSee('ABCDE1234F')
+            ->assertSee('CUSTOM PERK')
+            ->assertSee('YTD Custom Heading FY26')
+            ->assertSee('Custom approved footer statement.');
+
+        $this->actingAs($manager)
+            ->get(route('payroll.payslips.download', $payslip))
+            ->assertOk();
+
+        $this->actingAs($approver)->post(route('payroll.payslips.approve', $payslip))->assertRedirect();
+
+        $this->actingAs($employeeUser)
+            ->get(route('employee.payslips.show', $payslip))
+            ->assertOk()
+            ->assertSee('Custom Override Corp')
+            ->assertSee('Target Person Edited')
+            ->assertSee('Custom approved footer statement.');
+
+        $this->actingAs($employeeUser)
+            ->get(route('employee.payslips.download', $payslip))
+            ->assertOk();
+    }
 }

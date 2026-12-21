@@ -158,9 +158,9 @@ class PayslipSnapshotService
         return $reference;
     }
 
-    public function applyManualEdits(PayrollPayslip $payslip, array $input, bool $datesChanged = false): PayrollPayslip
+    public function applyManualEdits(PayrollPayslip $payslip, array $input, bool $datesChanged = false, bool $employeeChanged = false): PayrollPayslip
     {
-        return DB::transaction(function () use ($payslip, $input, $datesChanged): PayrollPayslip {
+        return DB::transaction(function () use ($payslip, $input, $datesChanged, $employeeChanged): PayrollPayslip {
             $payslip->loadMissing('employee.workInformation.jobPosition', 'employee.workInformation.company', 'employee.bankDetail');
 
             $from = $payslip->date_from;
@@ -172,16 +172,114 @@ class PayslipSnapshotService
             } else {
                 $snapshot = $payslip->calculation_snapshot;
 
-                if ($datesChanged) {
+                $leaveRowsSubmitted = filter_var($input['leave_rows_submitted'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                if ($datesChanged && ! $leaveRowsSubmitted && ! array_key_exists('leave_rows', $input)) {
                     $snapshot['leave_rows'] = $this->leaveRows($payslip->employee, $from, $to);
+                }
+
+                $employeeDetailsManual = filter_var($input['employee_details_manual'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                if ($employeeChanged && ! $employeeDetailsManual) {
+                    $snapshot['employee'] = $this->employeeDetails($payslip->employee);
                 }
             }
 
-            $snapshot['period'] = array_merge((array) ($snapshot['period'] ?? []), [
-                'title' => 'Pay Slip For the Month of '.$month,
-                'from' => $from?->format('d/m/Y') ?? '',
-                'to' => $to?->format('d/m/Y') ?? '',
-            ]);
+            // Company header
+            if (array_key_exists('company', $input) && is_array($input['company'])) {
+                $freshCompany = $this->companyHeader($payslip->employee);
+                $company = array_merge($freshCompany, (array) ($snapshot['company'] ?? []));
+
+                if (array_key_exists('name', $input['company'])) {
+                    $company['name'] = trim((string) ($input['company']['name'] ?? ''));
+                }
+                if (array_key_exists('address', $input['company'])) {
+                    $company['address'] = trim((string) ($input['company']['address'] ?? ''));
+                }
+                if (array_key_exists('logo_text', $input['company'])) {
+                    $company['logo_text'] = trim((string) ($input['company']['logo_text'] ?? ''));
+                }
+
+                $useTextLogo = filter_var($input['company']['use_text_logo'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $company['use_text_logo'] = $useTextLogo;
+
+                if ($useTextLogo) {
+                    $company['logo_data_uri'] = null;
+                    $company['logo_file'] = null;
+                } else {
+                    $company['logo_data_uri'] = $freshCompany['logo_data_uri'];
+                    $company['logo_file'] = $freshCompany['logo_file'];
+                }
+
+                $snapshot['company'] = $company;
+            } elseif ($employeeChanged) {
+                $snapshot['company'] = $this->companyHeader($payslip->employee);
+            }
+
+            // Currency
+            if (array_key_exists('currency', $input) && is_array($input['currency'])) {
+                $existingCurrency = (array) ($snapshot['currency'] ?? []);
+                $code = strtoupper(trim((string) ($input['currency']['code'] ?? ($existingCurrency['code'] ?? 'INR')))) ?: 'INR';
+                $symbol = trim((string) ($input['currency']['symbol'] ?? ''));
+                if ($symbol === '') {
+                    $symbol = $this->currencySymbol($code);
+                }
+                $snapshot['currency'] = [
+                    'code' => $code,
+                    'symbol' => $symbol,
+                ];
+            }
+
+            // Period metadata
+            $existingPeriod = (array) ($snapshot['period'] ?? []);
+            if (array_key_exists('period', $input) && is_array($input['period'])) {
+                $periodInput = $input['period'];
+                $period = array_merge($existingPeriod, [
+                    'title' => array_key_exists('title', $periodInput)
+                        ? trim((string) ($periodInput['title'] ?? ''))
+                        : ($existingPeriod['title'] ?? ('Pay Slip For the Month of '.$month)),
+                    'from' => array_key_exists('from', $periodInput)
+                        ? trim((string) ($periodInput['from'] ?? ''))
+                        : ($existingPeriod['from'] ?? ($from?->format('d/m/Y') ?? '')),
+                    'to' => array_key_exists('to', $periodInput)
+                        ? trim((string) ($periodInput['to'] ?? ''))
+                        : ($existingPeriod['to'] ?? ($to?->format('d/m/Y') ?? '')),
+                ]);
+
+                if (array_key_exists('fy_heading', $periodInput)) {
+                    $period['fy_heading'] = trim((string) ($periodInput['fy_heading'] ?? ''));
+                }
+
+                $snapshot['period'] = $period;
+            } else {
+                $snapshot['period'] = array_merge($existingPeriod, [
+                    'title' => 'Pay Slip For the Month of '.$month,
+                    'from' => $from?->format('d/m/Y') ?? '',
+                    'to' => $to?->format('d/m/Y') ?? '',
+                ]);
+            }
+
+            // Employee details snapshot (left & right columns)
+            $employeeDetailsManual = filter_var($input['employee_details_manual'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            if (
+                array_key_exists('employee_details', $input)
+                && is_array($input['employee_details'])
+                && (! $employeeChanged || $employeeDetailsManual || ! array_key_exists('employee_details_manual', $input))
+            ) {
+                $empDetails = (array) ($snapshot['employee'] ?? ['left' => [], 'right' => []]);
+                foreach (['left', 'right'] as $side) {
+                    if (isset($input['employee_details'][$side]) && is_array($input['employee_details'][$side])) {
+                        $sideValues = [];
+                        foreach ($input['employee_details'][$side] as $label => $value) {
+                            $cleanLabel = trim((string) $label);
+                            if ($cleanLabel === '') {
+                                continue;
+                            }
+                            $sideValues[$cleanLabel] = trim((string) ($value ?? ''));
+                        }
+                        $empDetails[$side] = $sideValues;
+                    }
+                }
+                $snapshot['employee'] = $empDetails;
+            }
 
             $componentsSubmitted = filter_var($input['components_submitted'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $earningsReplaced = $componentsSubmitted || array_key_exists('earnings', $input);
@@ -205,10 +303,10 @@ class PayslipSnapshotService
                 fn (array $row): bool => strtoupper(trim((string) ($row['name'] ?? ''))) !== 'GROSS EARNING'
             ));
 
-            $grossEarnings = $this->sum($earnings);
-            $employerContribution = $this->sum($employerItems);
+            $computedGrossEarnings = $this->sum($earnings);
+            $computedEmployerContribution = $this->sum($employerItems);
             $employerContributions = array_merge(
-                [['name' => 'GROSS EARNING', 'amount' => $grossEarnings]],
+                [['name' => 'GROSS EARNING', 'amount' => $computedGrossEarnings]],
                 $employerItems
             );
 
@@ -216,11 +314,21 @@ class PayslipSnapshotService
             if (array_key_exists('attendance', $input) && is_array($input['attendance'])) {
                 foreach ($input['attendance'] as $key => $value) {
                     if ($value === null || $value === '') {
+                        if ((string) $key === 'Timesheet Hours') {
+                            unset($attendance['Timesheet Hours']);
+                        }
+
                         continue;
                     }
 
                     $attendance[(string) $key] = round((float) $value, 2);
                 }
+            }
+
+            // Leave Summary rows
+            $leaveRowsSubmitted = filter_var($input['leave_rows_submitted'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            if ($leaveRowsSubmitted || array_key_exists('leave_rows', $input)) {
+                $snapshot['leave_rows'] = $this->normalizeLeaveRows((array) ($input['leave_rows'] ?? []));
             }
 
             if ($datesChanged && $payslip->exists && $from && $to) {
@@ -296,38 +404,103 @@ class PayslipSnapshotService
                 }
             }
 
-            $totalDeductions = $this->sum($deductions);
-            $netPay = round($grossEarnings - $totalDeductions, 2);
-            $totalCtc = round($grossEarnings + $employerContribution, 2);
-            $rollingPaid = $this->rollingPaidSummary($payslip, $earnings, $deductions, $from, $to);
+            $computedTotalDeductions = $this->sum($deductions);
+            $computedNetPay = round($computedGrossEarnings - $computedTotalDeductions, 2);
+            $computedTotalCtc = round($computedGrossEarnings + $computedEmployerContribution, 2);
+
+            $grossEarnings = $this->resolveManualNumericTotal($input, 'totals', 'gross_earnings', $computedGrossEarnings);
+            $totalDeductions = $this->resolveManualNumericTotal($input, 'totals', 'total_deductions', $computedTotalDeductions);
+            $netPay = $this->resolveManualNumericTotal($input, 'totals', 'net_pay', round($grossEarnings - $totalDeductions, 2));
+            $employerContribution = $this->resolveManualNumericTotal($input, 'totals', 'employer_contribution', $computedEmployerContribution);
+            $totalCtc = $this->resolveManualNumericTotal($input, 'totals', 'total_ctc', round($grossEarnings + $employerContribution, 2));
+            $netPayWords = $this->resolveManualTextTotal($input, 'totals', 'net_pay_words', $this->words->convert($netPay));
+            $totalCtcWords = $this->resolveManualTextTotal($input, 'totals', 'total_ctc_words', $this->words->convert($totalCtc));
+
+            $employerContributions[0]['amount'] = $grossEarnings;
+
+            // Miscellaneous Information
+            $miscSubmitted = filter_var($input['miscellaneous_submitted'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $miscManual = filter_var($input['miscellaneous_manual'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            if (($miscSubmitted || array_key_exists('miscellaneous', $input)) && ($miscManual || ! array_key_exists('miscellaneous_manual', $input))) {
+                $miscellaneous = $this->normalizeMiscellaneousRows((array) ($input['miscellaneous'] ?? []));
+                $isMiscManual = true;
+            } else {
+                $miscellaneous = [
+                    ['label' => 'MONTHLY CTC', 'amount' => $totalCtc],
+                    ['label' => 'NET PAY OUT', 'amount' => $netPay],
+                ];
+                $isMiscManual = false;
+            }
+
+            // Year-to-Date Summary
+            $ytdSubmitted = filter_var($input['ytd_submitted'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $ytdManual = filter_var($input['ytd_manual'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            if (
+                ($ytdSubmitted || array_key_exists('ytd_earnings', $input) || array_key_exists('ytd_deductions', $input) || array_key_exists('ytd_totals', $input))
+                && ($ytdManual || ! array_key_exists('ytd_manual', $input))
+            ) {
+                $ytdEarnings = array_key_exists('ytd_earnings', $input) || $ytdSubmitted
+                    ? $this->normalizeComponentRows((array) ($input['ytd_earnings'] ?? []))
+                    : $this->normalizeComponentRows((array) ($snapshot['ytd_earnings'] ?? []));
+                $ytdDeductions = array_key_exists('ytd_deductions', $input) || $ytdSubmitted
+                    ? $this->normalizeComponentRows((array) ($input['ytd_deductions'] ?? []))
+                    : $this->normalizeComponentRows((array) ($snapshot['ytd_deductions'] ?? []));
+
+                $computedYtdGross = $this->sum($ytdEarnings);
+                $computedYtdDed = $this->sum($ytdDeductions);
+                $ytdGrossEarnings = $this->resolveManualNumericTotal($input, 'ytd_totals', 'gross_earnings', $computedYtdGross, 'ytd_totals_manual', 'ytd_totals_baseline');
+                $ytdGrossDeductions = $this->resolveManualNumericTotal($input, 'ytd_totals', 'gross_deductions', $computedYtdDed, 'ytd_totals_manual', 'ytd_totals_baseline');
+                $ytdNetPay = $this->resolveManualNumericTotal($input, 'ytd_totals', 'net_pay', round($ytdGrossEarnings - $ytdGrossDeductions, 2), 'ytd_totals_manual', 'ytd_totals_baseline');
+                $ytdNetPayWords = $this->resolveManualTextTotal($input, 'ytd_totals', 'net_pay_words', $this->words->convert($ytdNetPay), 'ytd_totals_manual', 'ytd_totals_baseline');
+
+                $ytdTotals = [
+                    'gross_earnings' => $ytdGrossEarnings,
+                    'gross_deductions' => $ytdGrossDeductions,
+                    'net_pay' => $ytdNetPay,
+                    'net_pay_words' => $ytdNetPayWords,
+                ];
+                $isYtdManual = true;
+            } else {
+                $rollingPaid = $this->rollingPaidSummary($payslip, $earnings, $deductions, $from, $to);
+                $ytdEarnings = $rollingPaid['earnings'];
+                $ytdDeductions = $rollingPaid['deductions'];
+                $ytdTotals = $rollingPaid['totals'];
+                $fyHeadingSubmitted = trim((string) ($input['period']['fy_heading'] ?? ''));
+                if ($fyHeadingSubmitted === '') {
+                    $snapshot['period']['fy_heading'] = $rollingPaid['heading'];
+                }
+                $isYtdManual = false;
+            }
+
+            if (array_key_exists('footer', $input)) {
+                $snapshot['footer'] = trim((string) ($input['footer'] ?? ''));
+            }
 
             $snapshot['attendance'] = $attendance;
             $snapshot['earnings'] = $earnings;
             $snapshot['deductions'] = $deductions;
             $snapshot['employer_contributions'] = $employerContributions;
-            $snapshot['miscellaneous'] = [
-                ['label' => 'MONTHLY CTC', 'amount' => $totalCtc],
-                ['label' => 'NET PAY OUT', 'amount' => $netPay],
-            ];
+            $snapshot['miscellaneous'] = $miscellaneous;
             $snapshot['totals'] = [
                 'gross_earnings' => $grossEarnings,
                 'total_deductions' => $totalDeductions,
                 'net_pay' => $netPay,
-                'net_pay_words' => $this->words->convert($netPay),
+                'net_pay_words' => $netPayWords,
                 'employer_contribution' => $employerContribution,
                 'total_ctc' => $totalCtc,
-                'total_ctc_words' => $this->words->convert($totalCtc),
+                'total_ctc_words' => $totalCtcWords,
             ];
-            $snapshot['period']['fy_heading'] = $rollingPaid['heading'];
-            $snapshot['ytd_earnings'] = $rollingPaid['earnings'];
-            $snapshot['ytd_deductions'] = $rollingPaid['deductions'];
-            $snapshot['ytd_totals'] = $rollingPaid['totals'];
+            $snapshot['ytd_earnings'] = $ytdEarnings;
+            $snapshot['ytd_deductions'] = $ytdDeductions;
+            $snapshot['ytd_totals'] = $ytdTotals;
             $snapshot['integrated'] = $integrated;
 
             $meta = (array) ($snapshot['meta'] ?? []);
             $meta['manual_override'] = true;
+            $meta['miscellaneous_manual'] = $isMiscManual;
+            $meta['ytd_manual'] = $isYtdManual;
             $meta['notes'] = $payslip->notes;
-            $meta['timesheet_hours'] = $attendance['Timesheet Hours'] ?? ($meta['timesheet_hours'] ?? null);
+            $meta['timesheet_hours'] = $attendance['Timesheet Hours'] ?? null;
             $snapshot['meta'] = $meta;
 
             $attributes = [
@@ -348,6 +521,27 @@ class PayslipSnapshotService
 
             return $payslip;
         });
+    }
+
+    public function resolveCompanyHeaderForSnapshot(PayrollPayslip $payslip, array $slip): array
+    {
+        $fresh = $this->companyHeader($payslip->employee);
+        $stored = is_array($slip['company'] ?? null) ? $slip['company'] : [];
+
+        if (! empty($slip['meta']['manual_override']) && $stored !== []) {
+            $useTextLogo = ! empty($stored['use_text_logo']);
+
+            return array_merge($fresh, [
+                'name' => array_key_exists('name', $stored) ? (string) $stored['name'] : $fresh['name'],
+                'address' => array_key_exists('address', $stored) ? (string) $stored['address'] : $fresh['address'],
+                'logo_text' => array_key_exists('logo_text', $stored) ? (string) $stored['logo_text'] : $fresh['logo_text'],
+                'use_text_logo' => $useTextLogo,
+                'logo_file' => $useTextLogo ? null : $fresh['logo_file'],
+                'logo_data_uri' => $useTextLogo ? null : $fresh['logo_data_uri'],
+            ]);
+        }
+
+        return $fresh;
     }
 
     public function companyHeader(Employee $employee): array
@@ -925,6 +1119,135 @@ class PayslipSnapshotService
         }
 
         return $normalized;
+    }
+
+    private function normalizeLeaveRows(array $rows): array
+    {
+        $normalized = [];
+
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $type = trim((string) ($row['type'] ?? ''));
+            $numericKeys = ['eligible', 'carried_forward', 'availed', 'previous_used', 'total_availed', 'closing_balance'];
+            $allEmpty = $type === '';
+
+            foreach ($numericKeys as $key) {
+                $val = $row[$key] ?? null;
+                if ($val !== null && $val !== '') {
+                    $allEmpty = false;
+                    break;
+                }
+            }
+
+            if ($allEmpty) {
+                continue;
+            }
+
+            $normalized[] = [
+                'type' => $type,
+                'eligible' => round((float) ($row['eligible'] ?? 0), 2),
+                'carried_forward' => round((float) ($row['carried_forward'] ?? 0), 2),
+                'availed' => round((float) ($row['availed'] ?? 0), 2),
+                'previous_used' => round((float) ($row['previous_used'] ?? 0), 2),
+                'total_availed' => round((float) ($row['total_availed'] ?? 0), 2),
+                'closing_balance' => round((float) ($row['closing_balance'] ?? 0), 2),
+            ];
+        }
+
+        return $normalized;
+    }
+
+    private function normalizeMiscellaneousRows(array $rows): array
+    {
+        $normalized = [];
+
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $label = trim((string) ($row['label'] ?? ''));
+            $rawAmount = $row['amount'] ?? null;
+
+            if ($label === '' && ($rawAmount === null || $rawAmount === '')) {
+                continue;
+            }
+
+            $normalized[] = [
+                'label' => $label,
+                'amount' => round((float) ($rawAmount ?? 0), 2),
+            ];
+        }
+
+        return $normalized;
+    }
+
+    private function resolveManualNumericTotal(
+        array $input,
+        string $groupKey,
+        string $fieldKey,
+        float $computed,
+        string $manualKey = 'totals_manual',
+        string $baselineKey = 'totals_baseline',
+    ): float {
+        $group = is_array($input[$groupKey] ?? null) ? $input[$groupKey] : [];
+        if (! array_key_exists($fieldKey, $group) || $group[$fieldKey] === null || $group[$fieldKey] === '') {
+            return round($computed, 2);
+        }
+
+        $manualFlags = is_array($input[$manualKey] ?? null) ? $input[$manualKey] : [];
+        if (filter_var($manualFlags[$fieldKey] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            return round((float) $group[$fieldKey], 2);
+        }
+
+        if (! array_key_exists($baselineKey, $input) || ! is_array($input[$baselineKey])) {
+            return round((float) $group[$fieldKey], 2);
+        }
+
+        $baseline = $input[$baselineKey][$fieldKey] ?? null;
+        if ($baseline === null || round((float) $group[$fieldKey], 2) !== round((float) $baseline, 2)) {
+            return round((float) $group[$fieldKey], 2);
+        }
+
+        return round($computed, 2);
+    }
+
+    private function resolveManualTextTotal(
+        array $input,
+        string $groupKey,
+        string $fieldKey,
+        string $computed,
+        string $manualKey = 'totals_manual',
+        string $baselineKey = 'totals_baseline',
+    ): string {
+        $group = is_array($input[$groupKey] ?? null) ? $input[$groupKey] : [];
+        if (! array_key_exists($fieldKey, $group)) {
+            return $computed;
+        }
+
+        $value = trim((string) ($group[$fieldKey] ?? ''));
+        if ($value === '') {
+            return $computed;
+        }
+
+        $manualFlags = is_array($input[$manualKey] ?? null) ? $input[$manualKey] : [];
+        if (filter_var($manualFlags[$fieldKey] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            return $value;
+        }
+
+        if (! array_key_exists($baselineKey, $input) || ! is_array($input[$baselineKey])) {
+            return $value;
+        }
+
+        $baseline = trim((string) ($input[$baselineKey][$fieldKey] ?? ''));
+        if ($value !== $baseline) {
+            return $value;
+        }
+
+        return $computed;
     }
 
     private function sum(array $rows): float
