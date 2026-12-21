@@ -301,3 +301,5 @@ Route::middleware(['auth', EnsureActiveEmployee::class])->prefix('work-from-home
     Route::patch('/approvals/{leaveRequest}/refuse', [WorkFromHomeController::class, 'refuse'])->name('approvals.refuse');
     Route::patch('/approvals/{leaveRequest}/draft', [WorkFromHomeController::class, 'markDraft'])->name('approvals.draft');
 });
+
+require __DIR__.'/attendance_app.php';

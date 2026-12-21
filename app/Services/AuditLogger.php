@@ -18,6 +18,15 @@ class AuditLogger
         'desktop_api_token_hash',
         'current_password',
         'password_confirmation',
+        'qr_payload',
+        'token',
+        'token_digest',
+        'encrypted_display_token',
+        'capture_grant',
+        'grant_digest',
+        'encrypted_replay_grant',
+        'access_token',
+        'photo',
     ];
 
     /**

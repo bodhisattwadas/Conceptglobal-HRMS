@@ -1,0 +1,13 @@
+{
+  "appId": "com.conceptglobal.hrms.attendance",
+  "appName": "HRMS Attendance",
+  "webDir": "../public/attendance-app",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "Camera": {
+      "saveToGallery": false
+    }
+  }
+}

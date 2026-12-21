@@ -3,6 +3,9 @@
             <a href="{{ route('attendance.check') }}" class="v15-title"><i class="bi bi-grid-3x3-gap-fill"></i> Attendances</a>
             <a href="{{ route('attendance.check') }}">Check In / Out</a>
             <a href="{{ route('attendance.records') }}">Attendance Records</a>
+            @if (config('attendance_app.enabled', false))
+                <a href="{{ url('/'.trim((string) config('attendance_app.path_prefix', 'attendance-app'), '/')) }}">QR Attendance App</a>
+            @endif
             @if (auth()->user()?->isSuperAdmin())
                 @php
                     $navRegularizationId = \App\Models\AttendanceRegularizationRequest::query()

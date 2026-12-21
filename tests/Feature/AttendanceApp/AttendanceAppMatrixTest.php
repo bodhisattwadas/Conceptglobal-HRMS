@@ -1,0 +1,430 @@
+<?php
+
+namespace Tests\Feature\AttendanceApp;
+
+use App\Models\AttendanceAppToken;
+use App\Models\AttendanceRecord;
+use App\Models\AttendanceSession;
+use App\Models\AttendanceStation;
+use App\Models\Company;
+use App\Models\Employee;
+use App\Models\EmployeeWorkInformation;
+use App\Models\LeaveDeduction;
+use App\Models\LeaveRequest;
+use App\Models\LeaveSetting;
+use App\Models\LeaveType;
+use App\Models\User;
+use App\Models\WorkFromHomeDay;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class AttendanceAppMatrixTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('local');
+        config()->set('attendance_app.enabled', true);
+        config()->set('attendance_app.photo.disk', 'local');
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_native_bearer_token_lifecycle_does_not_affect_desktop_timesheet_token(): void
+    {
+        $company = Company::create(['name' => 'Mobile Corp', 'is_active' => true]);
+        $user = User::factory()->create([
+            'email' => 'native@example.test',
+            'password' => Hash::make('StrongPass123!'),
+            'access_level' => 'employee',
+            'desktop_api_token_hash' => hash('sha256', 'existing-desktop-token'),
+        ]);
+        $employee = Employee::create([
+            'user_id' => $user->id,
+            'first_name' => 'Native',
+            'last_name' => 'User',
+            'email' => 'native@example.test',
+            'is_active' => true,
+        ]);
+        EmployeeWorkInformation::create([
+            'employee_id' => $employee->id,
+            'company_id' => $company->id,
+            'timezone' => 'Asia/Kolkata',
+            'is_active' => true,
+        ]);
+
+        // Wrong credentials rejected (A03)
+        $this->postJson('/api/attendance-app/v1/native/login', [
+            'email' => 'native@example.test',
+            'password' => 'wrong',
+            'device_name' => 'Pixel 9',
+        ])->assertStatus(401)->assertJsonPath('error.code', 'AUTH_REQUIRED');
+
+        // Valid native login issues Bearer token without disturbing desktop_api_token_hash
+        $login = $this->postJson('/api/attendance-app/v1/native/login', [
+            'email' => 'native@example.test',
+            'password' => 'StrongPass123!',
+            'device_name' => 'Pixel 9',
+        ])->assertOk()
+            ->assertJsonPath('token_type', 'Bearer')
+            ->assertJsonPath('profile.employee.id', $employee->id);
+
+        $token = $login->json('access_token');
+        $this->assertSame(hash('sha256', 'existing-desktop-token'), $user->fresh()->desktop_api_token_hash);
+
+        // Authenticated profile call succeeds
+        $this->withToken($token)
+            ->getJson('/api/attendance-app/v1/native/profile')
+            ->assertOk()
+            ->assertJsonPath('profile.capabilities.can_scan', true);
+
+        // Logout revokes only this native token (A09)
+        $this->withToken($token)
+            ->postJson('/api/attendance-app/v1/native/logout')
+            ->assertOk();
+
+        $this->withToken($token)
+            ->getJson('/api/attendance-app/v1/native/profile')
+            ->assertStatus(401);
+
+        // Desktop token remains untouched
+        $this->assertSame(hash('sha256', 'existing-desktop-token'), $user->fresh()->desktop_api_token_hash);
+
+        // Expired token rejected with SESSION_EXPIRED
+        $login2 = $this->postJson('/api/attendance-app/v1/native/login', [
+            'email' => 'native@example.test',
+            'password' => 'StrongPass123!',
+            'device_name' => 'iPhone 16',
+        ])->assertOk();
+
+        AttendanceAppToken::query()->latest('id')->first()->update([
+            'expires_at' => Carbon::now()->subMinute(),
+        ]);
+
+        $this->withToken($login2->json('access_token'))
+            ->getJson('/api/attendance-app/v1/native/profile')
+            ->assertStatus(401)
+            ->assertJsonPath('error.code', 'SESSION_EXPIRED');
+    }
+
+    public function test_granular_operator_permissions_scoping_and_session_history_endpoints(): void
+    {
+        $companyA = Company::create(['name' => 'Alpha Co', 'is_active' => true]);
+        $companyB = Company::create(['name' => 'Beta Co', 'is_active' => true]);
+
+        $operatorUser = User::factory()->create([
+            'access_level' => 'employee',
+            'module_permissions' => ['attendance.station.operate'],
+        ]);
+        $operatorEmp = Employee::create([
+            'user_id' => $operatorUser->id,
+            'first_name' => 'Desk',
+            'last_name' => 'Operator',
+            'email' => 'desk@example.test',
+            'is_active' => true,
+        ]);
+        EmployeeWorkInformation::create([
+            'employee_id' => $operatorEmp->id,
+            'company_id' => $companyA->id,
+            'timezone' => 'Asia/Kolkata',
+            'is_active' => true,
+        ]);
+
+        $stationA = AttendanceStation::create([
+            'company_id' => $companyA->id,
+            'name' => 'Alpha Front Desk',
+            'is_active' => true,
+            'allowed_modes' => ['CHECK_IN', 'CHECK_OUT'],
+        ]);
+        $stationB = AttendanceStation::create([
+            'company_id' => $companyB->id,
+            'name' => 'Beta Front Desk',
+            'is_active' => true,
+            'allowed_modes' => ['CHECK_IN'],
+        ]);
+
+        // Operator sees only Alpha station, cannot create stations or start Beta station
+        $this->actingAs($operatorUser)
+            ->getJson('/api/attendance-app/v1/stations')
+            ->assertOk()
+            ->assertJsonCount(1, 'stations')
+            ->assertJsonPath('stations.0.id', $stationA->id);
+
+        $this->actingAs($operatorUser)
+            ->postJson('/api/attendance-app/v1/stations', [
+                'company_id' => $companyA->id,
+                'name' => 'Unauthorized',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($operatorUser)
+            ->postJson("/api/attendance-app/v1/stations/{$stationB->id}/sessions", ['mode' => 'CHECK_IN'])
+            ->assertForbidden();
+
+        // Operator starts Alpha session, cannot security-revoke without attendance.station.revoke
+        $started = $this->actingAs($operatorUser)
+            ->postJson("/api/attendance-app/v1/stations/{$stationA->id}/sessions", ['mode' => 'CHECK_IN'])
+            ->assertCreated();
+        $sessionId = $started->json('session_id');
+
+        $this->actingAs($operatorUser)
+            ->postJson("/api/attendance-app/v1/sessions/{$sessionId}/revoke")
+            ->assertForbidden();
+
+        // Operator can view session history, scans feed, and today summary scoped to Alpha
+        $this->actingAs($operatorUser)
+            ->getJson('/api/attendance-app/v1/sessions')
+            ->assertOk()
+            ->assertJsonCount(1, 'sessions');
+
+        $this->actingAs($operatorUser)
+            ->getJson("/api/attendance-app/v1/sessions/{$sessionId}/scans")
+            ->assertOk()
+            ->assertJsonCount(0, 'scans');
+
+        $this->actingAs($operatorUser)
+            ->getJson('/api/attendance-app/v1/admin/summary')
+            ->assertOk()
+            ->assertJsonPath('active_sessions', 1);
+    }
+
+    public function test_employee_deactivated_after_scan_cancel_expiry_status_recovery_and_hrms_rules(): void
+    {
+        LeaveSetting::create(['annual_leave_days' => 12, 'approval_required' => true]);
+
+        $company = Company::create(['name' => 'Rules Co', 'is_active' => true]);
+        $admin = User::factory()->create(['access_level' => 'super_admin']);
+        $empUser = User::factory()->create(['access_level' => 'employee']);
+        $emp = Employee::create([
+            'user_id' => $empUser->id,
+            'first_name' => 'Riya',
+            'last_name' => 'Rules',
+            'email' => 'riya@example.test',
+            'is_active' => true,
+        ]);
+        EmployeeWorkInformation::create([
+            'employee_id' => $emp->id,
+            'company_id' => $company->id,
+            'timezone' => 'Asia/Kolkata',
+            'is_active' => true,
+        ]);
+
+        $station = AttendanceStation::create([
+            'company_id' => $company->id,
+            'name' => 'Gate 1',
+            'is_active' => true,
+            'allowed_modes' => ['CHECK_IN', 'CHECK_OUT'],
+        ]);
+
+        // 1) CHECK_OUT without CHECK_IN rejected (422) WITHOUT consuming QR (H01 + Q08)
+        Carbon::setTestNow(Carbon::create(2026, 8, 10, 5, 10, 0, 'UTC')); // 10:40 IST (late!)
+        $outStart = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/stations/{$station->id}/sessions", ['mode' => 'CHECK_OUT'])
+            ->assertCreated();
+
+        $this->actingAs($empUser)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $outStart->json('qr_payload'),
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'ATTENDANCE_RULE_REJECTED');
+        $this->assertSame(1, AttendanceSession::find($outStart->json('session_id'))->sequence);
+
+        // Stop CHECK_OUT via Artisan command
+        $this->artisan('attendance-app:stop-all-sessions')->assertSuccessful();
+
+        // 2) Cancel capture flow (C10)
+        $inStart = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/stations/{$station->id}/sessions", ['mode' => 'CHECK_IN'])
+            ->assertCreated();
+
+        $scanCancel = $this->actingAs($empUser)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $inStart->json('qr_payload'),
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertOk();
+
+        $this->actingAs($empUser)
+            ->postJson("/api/attendance-app/v1/captures/{$scanCancel->json('scan_id')}/cancel")
+            ->assertOk()
+            ->assertJsonPath('status', 'cancelled');
+
+        $this->actingAs($empUser)
+            ->post("/api/attendance-app/v1/captures/{$scanCancel->json('scan_id')}/submit", [
+                'capture_grant' => $scanCancel->json('capture_grant'),
+                'request_id' => (string) Str::uuid(),
+                'photo' => $this->fakeJpeg(),
+            ], ['Accept' => 'application/json'])
+            ->assertStatus(410)
+            ->assertJsonPath('error.code', 'CAPTURE_EXPIRED');
+
+        // 3) Day 1 late check-in + status recovery (C06) + HRMS records photo link
+        $qrDay1 = $this->actingAs($admin)
+            ->getJson("/api/attendance-app/v1/sessions/{$inStart->json('session_id')}/current-qr")
+            ->json('qr_payload');
+
+        $scanDay1 = $this->actingAs($empUser)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $qrDay1,
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertOk();
+
+        $this->actingAs($empUser)
+            ->post("/api/attendance-app/v1/captures/{$scanDay1->json('scan_id')}/submit", [
+                'capture_grant' => $scanDay1->json('capture_grant'),
+                'request_id' => (string) Str::uuid(),
+                'photo' => $this->fakeJpeg(),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('receipt.is_late', true);
+
+        $this->actingAs($empUser)
+            ->getJson("/api/attendance-app/v1/captures/{$scanDay1->json('scan_id')}/status")
+            ->assertOk()
+            ->assertJsonPath('status', 'completed')
+            ->assertJsonPath('receipt.mode', 'CHECK_IN');
+
+        // HRMS Attendance Records table shows private photo badge
+        $this->actingAs($admin)
+            ->get(route('attendance.records', ['month' => '2026-08']))
+            ->assertOk()
+            ->assertSee('In Photo');
+
+        // Duplicate same-day CHECK_IN rejected (409 DUPLICATE_PUNCH) without consuming QR (H02)
+        $qrAfterDay1 = $this->actingAs($admin)
+            ->getJson("/api/attendance-app/v1/sessions/{$inStart->json('session_id')}/current-qr")
+            ->json('qr_payload');
+        $seqBeforeDup = AttendanceSession::find($inStart->json('session_id'))->sequence;
+
+        $this->actingAs($empUser)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $qrAfterDay1,
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'DUPLICATE_PUNCH');
+        $this->assertSame($seqBeforeDup, AttendanceSession::find($inStart->json('session_id'))->sequence);
+
+        // 4) Day 2 late check-in triggers 1.0 leave deduction via AbsenceDeductionService (H04)
+        $this->artisan('attendance-app:stop-all-sessions')->assertSuccessful();
+        Carbon::setTestNow(Carbon::create(2026, 8, 11, 5, 15, 0, 'UTC')); // 10:45 IST
+        $day2Session = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/stations/{$station->id}/sessions", ['mode' => 'CHECK_IN'])
+            ->assertCreated();
+        $day2Scan = $this->actingAs($empUser)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $day2Session->json('qr_payload'),
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertOk();
+        $this->actingAs($empUser)
+            ->post("/api/attendance-app/v1/captures/{$day2Scan->json('scan_id')}/submit", [
+                'capture_grant' => $day2Scan->json('capture_grant'),
+                'request_id' => (string) Str::uuid(),
+                'photo' => $this->fakeJpeg(),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated();
+
+        $this->assertEquals(1.0, (float) LeaveDeduction::where('employee_id', $emp->id)->sum('days'));
+
+        // 5) Day 3 WFH day past 10:30 AM is exempt from late arrival (H03)
+        $this->artisan('attendance-app:stop-all-sessions')->assertSuccessful();
+        $wfhType = LeaveType::firstOrCreate(['code' => LeaveType::WORK_FROM_HOME_CODE], ['name' => 'Work From Home', 'is_paid' => false]);
+        $wfhReq = LeaveRequest::create([
+            'employee_id' => $emp->id,
+            'leave_type_id' => $wfhType->id,
+            'from_date' => '2026-08-12',
+            'to_date' => '2026-08-12',
+            'duration_days' => 1,
+            'duration_hours' => 8,
+            'status' => 'approved',
+        ]);
+        WorkFromHomeDay::create([
+            'leave_request_id' => $wfhReq->id,
+            'employee_id' => $emp->id,
+            'wfh_date' => '2026-08-12',
+            'billing_month' => '2026-08',
+            'tier' => 'intimation',
+            'status' => 'approved',
+        ]);
+
+        Carbon::setTestNow(Carbon::create(2026, 8, 12, 6, 0, 0, 'UTC')); // 11:30 IST
+        $day3Session = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/stations/{$station->id}/sessions", ['mode' => 'CHECK_IN'])
+            ->assertCreated();
+        $day3Scan = $this->actingAs($empUser)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $day3Session->json('qr_payload'),
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertOk();
+        $this->actingAs($empUser)
+            ->post("/api/attendance-app/v1/captures/{$day3Scan->json('scan_id')}/submit", [
+                'capture_grant' => $day3Scan->json('capture_grant'),
+                'request_id' => (string) Str::uuid(),
+                'photo' => $this->fakeJpeg(),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('receipt.work_mode', 'wfh')
+            ->assertJsonPath('receipt.is_late', false);
+
+        // 6) Employee deactivated mid-flight AFTER scan is blocked on submit (A04)
+        $this->artisan('attendance-app:stop-all-sessions')->assertSuccessful();
+        Carbon::setTestNow(Carbon::create(2026, 8, 13, 4, 30, 0, 'UTC'));
+        $day4Session = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/stations/{$station->id}/sessions", ['mode' => 'CHECK_IN'])
+            ->assertCreated();
+        $day4Scan = $this->actingAs($empUser)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $day4Session->json('qr_payload'),
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertOk();
+
+        $emp->update(['is_active' => false]);
+
+        $this->actingAs($empUser->fresh())
+            ->post("/api/attendance-app/v1/captures/{$day4Scan->json('scan_id')}/submit", [
+                'capture_grant' => $day4Scan->json('capture_grant'),
+                'request_id' => (string) Str::uuid(),
+                'photo' => $this->fakeJpeg(),
+            ], ['Accept' => 'application/json'])
+            ->assertForbidden();
+
+        $this->assertSame(3, AttendanceRecord::where('employee_id', $emp->id)->count());
+
+        // 7) Session idle timeout after 15 minutes (Q16)
+        Carbon::setTestNow(Carbon::create(2026, 8, 13, 4, 50, 0, 'UTC'));
+        $this->actingAs($admin)
+            ->getJson("/api/attendance-app/v1/sessions/{$day4Session->json('session_id')}/current-qr")
+            ->assertStatus(410)
+            ->assertJsonPath('error.code', 'SESSION_STOPPED');
+    }
+
+    private function fakeJpeg(): UploadedFile
+    {
+        $img = imagecreatetruecolor(400, 400);
+        imagefill($img, 0, 0, imagecolorallocate($img, 100, 150, 200));
+        ob_start();
+        imagejpeg($img, null, 80);
+        $bytes = (string) ob_get_clean();
+        imagedestroy($img);
+
+        return UploadedFile::fake()->createWithContent('selfie.jpg', $bytes);
+    }
+}

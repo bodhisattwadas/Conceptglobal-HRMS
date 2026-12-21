@@ -525,7 +525,7 @@ class EmployeeController extends Controller
             'access_level' => ['nullable', 'in:employee,super_admin'],
             'login_password' => ['nullable', 'string', 'min:8', 'confirmed'],
             'module_permissions' => ['nullable', 'array'],
-            'module_permissions.*' => ['string', 'in:payroll.view,payroll.manage,payroll.approve,wfh.request,wfh.team.view,wfh.approve,wfh.manage,wfh.report'],
+            'module_permissions.*' => ['string', 'in:payroll.view,payroll.manage,payroll.approve,wfh.request,wfh.team.view,wfh.approve,wfh.manage,wfh.report,attendance.station.operate,attendance.station.manage,attendance.station.revoke,attendance.captures.view'],
         ]);
 
         $additionalInfo = array_replace($employee?->additional_info ?? [], array_filter([

@@ -11,6 +11,7 @@ use App\Models\PayrollDeduction;
 use App\Models\User;
 use App\Models\WorkFromHomeDay;
 use App\Services\AbsenceDeductionService;
+use App\Services\AttendanceApp\AttendanceWriter;
 use App\Services\LateArrivalService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
@@ -23,7 +24,8 @@ class AttendanceController extends Controller
 {
     public function __construct(
         private readonly LateArrivalService $lateArrival,
-        private readonly AbsenceDeductionService $absenceDeduction
+        private readonly AbsenceDeductionService $absenceDeduction,
+        private readonly AttendanceWriter $attendanceWriter,
     ) {}
 
     public function checkInOut(Request $request): View
@@ -93,6 +95,12 @@ class AttendanceController extends Controller
 
     public function toggle(Request $request): RedirectResponse
     {
+        if (config('attendance_app.enabled', false) && config('attendance_app.retire_portal_self_checkin', true)) {
+            return back()->withErrors([
+                'attendance' => 'Browser self check-in is disabled. Please use the QR Attendance app at your office station.',
+            ]);
+        }
+
         $employee = $this->resolveOptionalEmployee($request);
 
         if (! $employee) {
@@ -101,42 +109,9 @@ class AttendanceController extends Controller
             ]);
         }
 
-        $timezone = $this->lateArrival->resolveTimezone($employee);
-        $now = $this->businessNow();
-        $today = $now->copy()->timezone($timezone)->toDateString();
+        $result = $this->attendanceWriter->toggleForPortal($employee, $this->businessNow());
 
-        $record = AttendanceRecord::query()
-            ->where('employee_id', $employee->id)
-            ->whereDate('attendance_date', $today)
-            ->latest('id')
-            ->first();
-
-        if ($record && $record->check_out_at) {
-            return back()->with('status', 'Attendance for today is already closed.');
-        }
-
-        if ($record && $record->check_in_at && ! $record->check_out_at) {
-            $minutes = max(0, (int) Carbon::parse($record->check_in_at)->diffInMinutes($now, false));
-            $record->update([
-                'check_out_at' => $now,
-                'worked_minutes' => $minutes,
-                'status' => 'closed',
-            ]);
-
-            return back()->with('status', 'Checked out.');
-        }
-
-        $recorded = $this->lateArrival->recordCheckIn($employee, $now, null, 'portal');
-
-        if ($recorded->is_late) {
-            return back()->with('status', "Checked in (Late Arrival by {$recorded->late_minutes} min).");
-        }
-
-        if ($recorded->work_mode === 'wfh') {
-            return back()->with('status', 'Checked in (Work From Home).');
-        }
-
-        return back()->with('status', 'Checked in.');
+        return back()->with('status', $result['message']);
     }
 
     public function records(Request $request): View
@@ -160,7 +135,10 @@ class AttendanceController extends Controller
         $employeeIdFilter = $isSuperAdmin ? $request->integer('employee_id') : 0;
 
         $recordsQuery = AttendanceRecord::query()
-            ->with('employee.workInformation.department')
+            ->with([
+                'employee.workInformation.department',
+                'captures' => fn ($q) => $q->select(['id', 'attendance_record_id', 'punch_type', 'purged_at']),
+            ])
             ->when(! $isSuperAdmin && $scopedEmployee !== null, fn ($q) => $q->where('employee_id', $scopedEmployee->id))
             ->when($isSuperAdmin && $employeeIdFilter > 0, fn ($q) => $q->where('employee_id', $employeeIdFilter))
             ->when($month !== '', function ($q) use ($month): void {

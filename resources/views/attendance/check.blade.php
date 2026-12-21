@@ -38,14 +38,23 @@
 
                     <div class="work-hours">Today's work hours: {{ $worked }}</div>
 
-                    <form method="post" action="{{ route('attendance.toggle') }}">
-                        @csrf
-                        <button class="check-button {{ $isCheckedIn ? 'checkout' : '' }}" title="Click to {{ $isCheckedIn ? 'check out' : 'check in' }}">
-                            <i class="bi {{ $isCheckedIn ? 'bi-box-arrow-right' : 'bi-box-arrow-in-right' }}"></i>
-                        </button>
-                    </form>
+                    @if (config('attendance_app.enabled', false) && config('attendance_app.retire_portal_self_checkin', true))
+                        <div class="alert alert-info py-2 small my-3">
+                            Browser self check-in is disabled. Please scan the office QR code using the QR Attendance app.
+                        </div>
+                        <a href="{{ url('/'.trim((string) config('attendance_app.path_prefix', 'attendance-app'), '/')) }}" class="btn btn-oh px-4 py-2">
+                            <i class="bi bi-qr-code-scan me-1"></i> Open QR Attendance App
+                        </a>
+                    @else
+                        <form method="post" action="{{ route('attendance.toggle') }}">
+                            @csrf
+                            <button class="check-button {{ $isCheckedIn ? 'checkout' : '' }}" title="Click to {{ $isCheckedIn ? 'check out' : 'check in' }}">
+                                <i class="bi {{ $isCheckedIn ? 'bi-box-arrow-right' : 'bi-box-arrow-in-right' }}"></i>
+                            </button>
+                        </form>
 
-                    <div class="click-label">Click to {{ $isCheckedIn ? 'check out' : 'check in' }}</div>
+                        <div class="click-label">Click to {{ $isCheckedIn ? 'check out' : 'check in' }}</div>
+                    @endif
 
                     <div class="mt-4 pt-3 border-top d-flex justify-content-around text-secondary small">
                         <div>
