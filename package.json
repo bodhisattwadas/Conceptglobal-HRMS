@@ -4,6 +4,7 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
+        "build:attendance": "cd attendance-app && npm run build",
         "dev": "vite"
     },
     "devDependencies": {

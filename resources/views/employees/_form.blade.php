@@ -309,6 +309,10 @@
                 'wfh.approve' => 'WFH Approve',
                 'wfh.manage' => 'WFH Manage',
                 'wfh.report' => 'WFH Reporting',
+                'attendance.station.operate' => 'QR Station Operator',
+                'attendance.station.manage' => 'QR Station Manage',
+                'attendance.station.revoke' => 'QR Session Security Revoke',
+                'attendance.captures.view' => 'Attendance Selfie Review',
             ] as $permission => $label)
                 <label class="form-check-label">
                     <input type="checkbox" class="form-check-input" name="module_permissions[]" value="{{ $permission }}" @checked(in_array($permission, $modulePermissions ?? [], true))>

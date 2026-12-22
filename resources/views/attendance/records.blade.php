@@ -107,6 +107,9 @@
             <th>Worked Hours</th>
             <th>Late Arrival</th>
             <th>Status</th>
+            @if (config('attendance_app.enabled', false))
+                <th>Captures</th>
+            @endif
         </tr>
         </thead>
         <tbody>
@@ -131,10 +134,31 @@
                     @endif
                 </td>
                 <td>{{ ucfirst($record->status) }}</td>
+                @if (config('attendance_app.enabled', false))
+                    <td>
+                        @php
+                            $availableCaptures = $record->captures->whereNull('purged_at');
+                            $canSeePhoto = auth()->user()?->hasModulePermission('attendance.captures.view')
+                                || (auth()->user()?->employee && (int) auth()->user()->employee->id === (int) $record->employee_id);
+                        @endphp
+                        @if ($availableCaptures->isNotEmpty() && $canSeePhoto)
+                            @foreach ($availableCaptures as $cap)
+                                <a href="{{ url('/api/attendance-app/v1/admin/captures/'.$cap->id.'/photo') }}"
+                                   target="_blank"
+                                   rel="noopener noreferrer"
+                                   class="badge text-bg-light border text-decoration-none text-dark me-1">
+                                    {{ $cap->punch_type === 'CHECK_OUT' ? 'Out Photo' : 'In Photo' }}
+                                </a>
+                            @endforeach
+                        @else
+                            <span class="text-muted small">-</span>
+                        @endif
+                    </td>
+                @endif
             </tr>
         @empty
             <tr>
-                <td colspan="8" class="text-center text-secondary py-3">No attendance records found.</td>
+                <td colspan="{{ config('attendance_app.enabled', false) ? 9 : 8 }}" class="text-center text-secondary py-3">No attendance records found.</td>
             </tr>
         @endforelse
         </tbody>
