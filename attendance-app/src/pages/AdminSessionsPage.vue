@@ -51,7 +51,7 @@
               <div class="text-xs text-slate-400">{{ s.company_name }} &middot; By {{ s.initiated_by || '-' }}</div>
             </td>
             <td class="py-3 px-4 whitespace-nowrap text-xs space-y-1">
-              <div><span class="font-semibold">{{ s.mode === 'CHECK_OUT' ? 'Check Out' : 'Check In' }}</span></div>
+              <div><span class="font-semibold">{{ s.mode === 'AUTO' ? 'Entry & Exit' : s.mode === 'CHECK_OUT' ? 'Check Out' : 'Check In' }}</span></div>
               <span :class="statusClass(s.status)" class="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold">
                 {{ s.status }}
               </span>

@@ -22,11 +22,14 @@ class AttendanceStation extends Model
 {
     use HasFactory;
 
+    public const MODE_AUTO = 'AUTO';
+
     public const MODE_CHECK_IN = 'CHECK_IN';
 
     public const MODE_CHECK_OUT = 'CHECK_OUT';
 
     public const VALID_MODES = [
+        self::MODE_AUTO,
         self::MODE_CHECK_IN,
         self::MODE_CHECK_OUT,
     ];
@@ -72,7 +75,18 @@ class AttendanceStation extends Model
 
         $filtered = array_values(array_intersect(self::VALID_MODES, $modes));
 
-        return $filtered !== [] ? $filtered : self::VALID_MODES;
+        if ($filtered === []) {
+            return self::VALID_MODES;
+        }
+
+        // Legacy stations configured with both CHECK_IN and CHECK_OUT automatically allow unified AUTO mode.
+        if (! in_array(self::MODE_AUTO, $filtered, true)
+            && in_array(self::MODE_CHECK_IN, $filtered, true)
+            && in_array(self::MODE_CHECK_OUT, $filtered, true)) {
+            array_unshift($filtered, self::MODE_AUTO);
+        }
+
+        return $filtered;
     }
 
     public function allowsMode(string $mode): bool

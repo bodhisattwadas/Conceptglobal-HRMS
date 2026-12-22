@@ -199,8 +199,9 @@ class ScanService
                 );
             }
 
-            // Validate HRMS punch rules BEFORE consuming or rotating the valid QR.
-            $this->attendanceWriter->assertEligible($lockedEmployee, $lockedSession->punch_mode, $now);
+            // Validate HRMS punch rules (and resolve AUTO -> CHECK_IN or CHECK_OUT) BEFORE consuming or rotating the valid QR.
+            $eligibility = $this->attendanceWriter->assertEligible($lockedEmployee, $lockedSession->punch_mode, $now);
+            $resolvedPunchMode = $eligibility['punch_type'];
 
             // Supersede any abandoned pending capture grant for the same employee so only one live grant exists.
             AttendanceCaptureSession::query()
@@ -240,7 +241,7 @@ class ScanService
                 'encrypted_replay_grant' => Crypt::encryptString($grantBundle['grant']),
                 'scan_request_id' => $requestId,
                 'payload_fingerprint' => $payloadFingerprint,
-                'punch_mode' => $lockedSession->punch_mode,
+                'punch_mode' => $resolvedPunchMode,
                 'status' => AttendanceCaptureSession::STATUS_ISSUED,
                 'accepted_at' => $now,
                 'expires_at' => $expiresAt,
@@ -250,7 +251,7 @@ class ScanService
                 'employee_id' => $lockedEmployee->id,
                 'station_id' => $lockedStation->id,
                 'session_id' => $lockedSession->id,
-                'punch_mode' => $lockedSession->punch_mode,
+                'punch_mode' => $resolvedPunchMode,
                 'scan_id' => $captureSession->scan_id,
             ], $request);
 
@@ -260,7 +261,7 @@ class ScanService
                 'capture_grant' => $grantBundle['grant'],
                 'expires_at' => $expiresAt->copy()->utc()->toIso8601String(),
                 'station_name' => $lockedStation->name,
-                'mode' => $lockedSession->punch_mode,
+                'mode' => $resolvedPunchMode,
                 'server_time' => $now->copy()->utc()->toIso8601String(),
             ];
         }, 3);

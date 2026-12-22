@@ -530,6 +530,156 @@ class AttendanceAppMatrixTest extends TestCase
         $this->assertDatabaseMissing('attendance_records', ['id' => $manualRecord->id]);
     }
 
+    public function test_unified_auto_session_handles_check_in_cooldown_check_out_and_duplicate_third_punch(): void
+    {
+        $company = Company::create(['name' => 'Auto Flow Co', 'is_active' => true]);
+        $admin = User::factory()->create(['access_level' => 'super_admin']);
+
+        $emp1User = User::factory()->create(['access_level' => 'employee']);
+        $emp1 = Employee::create([
+            'user_id' => $emp1User->id,
+            'first_name' => 'Kiran',
+            'last_name' => 'Auto',
+            'email' => 'kiran@example.test',
+            'is_active' => true,
+        ]);
+        EmployeeWorkInformation::create([
+            'employee_id' => $emp1->id,
+            'company_id' => $company->id,
+            'timezone' => 'Asia/Kolkata',
+            'is_active' => true,
+        ]);
+
+        $emp2User = User::factory()->create(['access_level' => 'employee']);
+        $emp2 = Employee::create([
+            'user_id' => $emp2User->id,
+            'first_name' => 'Meera',
+            'last_name' => 'Auto',
+            'email' => 'meera@example.test',
+            'is_active' => true,
+        ]);
+        EmployeeWorkInformation::create([
+            'employee_id' => $emp2->id,
+            'company_id' => $company->id,
+            'timezone' => 'Asia/Kolkata',
+            'is_active' => true,
+        ]);
+
+        // Legacy station storing only CHECK_IN/CHECK_OUT still allows AUTO without migration
+        $station = AttendanceStation::create([
+            'company_id' => $company->id,
+            'name' => 'Unified Gate',
+            'is_active' => true,
+            'allowed_modes' => ['CHECK_IN', 'CHECK_OUT'],
+        ]);
+
+        config()->set('attendance_app.min_checkout_cooldown_seconds', 120);
+
+        // Start ONE unified session (defaults to AUTO when mode omitted)
+        Carbon::setTestNow(Carbon::create(2026, 8, 25, 4, 0, 0, 'UTC')); // 09:30:00 IST
+        $session = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/stations/{$station->id}/sessions")
+            ->assertCreated()
+            ->assertJsonPath('mode', 'AUTO');
+        $sessionId = $session->json('session_id');
+
+        // 1) Employee 1 first punch -> automatically CHECK_IN
+        $scan1 = $this->actingAs($emp1User)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $session->json('qr_payload'),
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertOk()
+            ->assertJsonPath('mode', 'CHECK_IN');
+
+        $poll1 = $this->actingAs($admin)
+            ->getJson("/api/attendance-app/v1/sessions/{$sessionId}/current-qr")
+            ->assertOk()
+            ->assertJsonPath('pending_capture.mode', 'CHECK_IN')
+            ->assertJsonPath('pending_capture.employee_first_name', 'Kiran');
+
+        $inSubmit = $this->actingAs($admin)
+            ->post("/api/attendance-app/v1/sessions/{$sessionId}/captures/{$scan1->json('scan_id')}/submit", [
+                'request_id' => (string) Str::uuid(),
+                'photo' => $this->fakeJpeg(),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('receipt.mode', 'CHECK_IN');
+        $recordId = $inSubmit->json('receipt.attendance_record_id');
+
+        // 2) Accidental second scan 30s later (within 120s cooldown) -> 409 DUPLICATE_PUNCH, QR NOT consumed
+        Carbon::setTestNow(Carbon::create(2026, 8, 25, 4, 0, 30, 'UTC'));
+        $qrFresh = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/sessions/{$sessionId}/refresh")
+            ->assertOk()
+            ->json('qr_payload');
+        $seqBeforeCooldown = AttendanceSession::find($sessionId)->sequence;
+
+        $this->actingAs($emp1User)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $qrFresh,
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'DUPLICATE_PUNCH');
+        $this->assertSame($seqBeforeCooldown, AttendanceSession::find($sessionId)->sequence);
+
+        // 3) Advance 3 minutes -> Employee 1 scans the SAME session -> automatically CHECK_OUT
+        Carbon::setTestNow(Carbon::create(2026, 8, 25, 4, 3, 0, 'UTC'));
+        $qrForOut = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/sessions/{$sessionId}/refresh")
+            ->assertOk()
+            ->json('qr_payload');
+
+        $scan2 = $this->actingAs($emp1User)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $qrForOut,
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertOk()
+            ->assertJsonPath('mode', 'CHECK_OUT');
+
+        $this->actingAs($admin)
+            ->post("/api/attendance-app/v1/sessions/{$sessionId}/captures/{$scan2->json('scan_id')}/submit", [
+                'request_id' => (string) Str::uuid(),
+                'photo' => $this->fakeJpeg(),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('receipt.attendance_record_id', $recordId)
+            ->assertJsonPath('receipt.mode', 'CHECK_OUT')
+            ->assertJsonPath('receipt.status', 'closed');
+
+        // 4) Employee 1 3rd scan same day -> 409 DUPLICATE_PUNCH (closed), QR NOT consumed
+        $qrAfterOut = $this->actingAs($admin)
+            ->getJson("/api/attendance-app/v1/sessions/{$sessionId}/current-qr")
+            ->assertOk()
+            ->json('qr_payload');
+        $seqBeforeThird = AttendanceSession::find($sessionId)->sequence;
+
+        $this->actingAs($emp1User)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $qrAfterOut,
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'DUPLICATE_PUNCH');
+        $this->assertSame($seqBeforeThird, AttendanceSession::find($sessionId)->sequence);
+
+        // 5) Meanwhile Employee 2 scans the EXACT SAME session for their 1st punch -> CHECK_IN!
+        $this->actingAs($emp2User)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $qrAfterOut,
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertOk()
+            ->assertJsonPath('mode', 'CHECK_IN');
+
+        // Verify Employee 1's AttendanceRecord has both IN and OUT captures attached
+        $record = AttendanceRecord::with('captures')->findOrFail($recordId);
+        $this->assertSame('closed', $record->status);
+        $this->assertCount(2, $record->captures);
+    }
+
     private function fakeJpeg(): UploadedFile
     {
         $img = imagecreatetruecolor(400, 400);

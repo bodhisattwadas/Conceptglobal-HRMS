@@ -145,32 +145,30 @@
           </button>
         </div>
 
-        <!-- Existing live session OR mode launcher -->
+        <!-- Existing live session OR single unified kiosk launcher -->
         <div v-if="station.active_session" class="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div class="text-xs text-emerald-900">
-            <div class="font-bold">Live Session Running ({{ station.active_session.mode === 'CHECK_OUT' ? 'Check Out' : 'Check In' }})</div>
+            <div class="font-bold">Live Session Running ({{ modeLabel(station.active_session.mode) }})</div>
             <div class="text-emerald-700 mt-0.5">QR Sequence #{{ station.active_session.sequence }}</div>
           </div>
           <router-link
             :to="`/admin/kiosk/${station.active_session.id}`"
             class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold px-4 py-2"
           >
-            Open Fullscreen QR
+            Open Attendance Kiosk
           </router-link>
         </div>
 
         <div v-else class="flex flex-wrap items-center gap-2.5">
           <button
-            v-for="mode in station.allowed_modes"
-            :key="mode"
             type="button"
             :disabled="!station.is_active || startingStationId === station.id"
-            @click="startSession(station, mode)"
-            :class="mode === 'CHECK_IN' ? 'bg-[#7e57a3] hover:bg-[#6d4894] text-white' : 'bg-slate-800 hover:bg-slate-900 text-white'"
-            class="rounded-xl disabled:opacity-40 text-xs font-semibold px-4 py-2.5 cursor-pointer"
+            @click="startSession(station, 'AUTO')"
+            class="rounded-xl bg-[#7e57a3] hover:bg-[#6d4894] disabled:opacity-40 text-white text-xs font-semibold px-5 py-2.5 cursor-pointer"
           >
-            {{ startingStationId === station.id ? 'Starting...' : (mode === 'CHECK_IN' ? 'Start Check-In QR' : 'Start Check-Out QR') }}
+            {{ startingStationId === station.id ? 'Starting...' : 'Start Attendance Kiosk' }}
           </button>
+          <span class="text-xs text-slate-400">1st scan checks in, 2nd scan checks out automatically</span>
         </div>
       </div>
     </div>
@@ -201,6 +199,12 @@ const newStation = reactive({
   location_label: '',
   company_id: '',
 });
+
+function modeLabel(mode) {
+  if (mode === 'AUTO') return 'Entry & Exit';
+  if (mode === 'CHECK_OUT') return 'Check Out';
+  return 'Check In';
+}
 
 async function loadStations() {
   loading.value = true;

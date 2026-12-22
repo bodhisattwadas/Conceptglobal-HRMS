@@ -15,10 +15,10 @@
       <div>
         <div class="flex flex-wrap items-center gap-2">
           <span
-            :class="mode === 'CHECK_OUT' ? 'bg-sky-500' : 'bg-emerald-500'"
-            class="text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full text-slate-950"
+            :class="mode === 'AUTO' ? 'bg-[#9e74c7] text-white' : mode === 'CHECK_OUT' ? 'bg-sky-500 text-slate-950' : 'bg-emerald-500 text-slate-950'"
+            class="text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full"
           >
-            {{ mode === 'CHECK_OUT' ? 'Check Out' : 'Check In' }}
+            {{ mode === 'AUTO' ? 'Entry & Exit' : mode === 'CHECK_OUT' ? 'Check Out' : 'Check In' }}
           </span>
           <span
             :class="connected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'"
@@ -96,8 +96,16 @@
 
       <!-- Active Capture Banner (when an employee scanned the QR) -->
       <div v-else-if="activeCapture" class="w-full max-w-2xl text-center space-y-4">
-        <div class="space-y-1">
-          <p class="text-xs uppercase tracking-widest text-amber-400 font-bold">Scan Accepted &middot; Look at Station Camera</p>
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-center gap-2">
+            <span
+              :class="activeCapture.mode === 'CHECK_OUT' ? 'bg-sky-500 text-slate-950' : 'bg-emerald-500 text-slate-950'"
+              class="text-xs font-extrabold uppercase tracking-wider px-3 py-0.5 rounded-full"
+            >
+              {{ activeCapture.mode === 'CHECK_OUT' ? 'Check Out' : 'Check In' }}
+            </span>
+            <span class="text-xs uppercase tracking-widest text-amber-400 font-bold">Look at Station Camera</span>
+          </div>
           <h2 class="text-2xl sm:text-4xl font-extrabold text-white">
             Look at the camera, {{ activeCapture.employee_first_name }}!
           </h2>
@@ -274,7 +282,7 @@ const selectedCameraIdx = ref(0);
 
 const stationName = ref('');
 const locationLabel = ref('');
-const mode = ref('CHECK_IN');
+const mode = ref('AUTO');
 const sequence = ref(0);
 const qrDataUrl = ref('');
 const connected = ref(false);

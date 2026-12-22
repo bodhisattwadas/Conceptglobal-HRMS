@@ -2,11 +2,9 @@
 
 ## 1. Daily Operator Workflow
 1. Open the QR Attendance app (`https://attendance.<yourdomain>/` or `/attendance-app/`) and sign in with your HRMS credentials.
-2. Go to **Stations**, select your office entrance station, and click **Start Check-In QR** (morning) or **Start Check-Out QR** (evening).
-3. Keep the fullscreen QR screen visible at the entrance. Every employee scan automatically rotates the QR within ~1 second; idle codes rotate every 20 seconds.
-4. At shift end, click **Stop Session**.
-   - **Normal Stop:** Revokes the current QR code immediately while allowing employees who already scanned to finish their selfie within their 60-second window.
-   - **Security Revoke:** Immediately cancels both the QR code AND all pending employee selfie grants (use if a QR screen was left unattended or compromised).
+2. Go to **Stations**, select your office entrance station, and click **Start Attendance Kiosk** (single unified **Entry & Exit** session — no need to switch sessions between morning and evening).
+3. Keep the kiosk screen visible at the entrance (click **Full Screen** to hide top/bottom bars). Each employee's **1st scan** of the day automatically checks them **In**, and their **2nd scan** (after the 2-minute accidental double-scan cooldown) automatically checks them **Out**, with hands-free 3-second station front-camera photo capture.
+4. At end of day, click **Stop Session** (or **Security Revoke** if a screen was left unattended).
 
 ## 2. Employee Workflow & Fallback
 1. Sign in with existing HRMS email/password, tap **Scan QR to Check In / Check Out**, scan the entrance QR with the rear camera, then capture and submit a live front-camera selfie within 60 seconds.

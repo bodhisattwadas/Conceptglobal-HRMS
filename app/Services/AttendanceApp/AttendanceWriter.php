@@ -58,7 +58,28 @@ class AttendanceWriter
             ->orderBy('id')
             ->first();
 
-        if ($punchMode === AttendanceStation::MODE_CHECK_IN) {
+        if ($punchMode === AttendanceStation::MODE_AUTO) {
+            if ($existing === null || $existing->status === 'cancelled' || $existing->check_in_at === null) {
+                $punchMode = AttendanceStation::MODE_CHECK_IN;
+            } elseif ($existing->check_out_at === null) {
+                $cooldownSeconds = max(0, (int) config('attendance_app.min_checkout_cooldown_seconds', 120));
+                if ($cooldownSeconds > 0 && $existing->check_in_at->copy()->addSeconds($cooldownSeconds)->gt($effectiveAt)) {
+                    throw new AttendanceAppException(
+                        'DUPLICATE_PUNCH',
+                        'You just checked in. Please wait before scanning again to check out.',
+                        409
+                    );
+                }
+
+                $punchMode = AttendanceStation::MODE_CHECK_OUT;
+            } else {
+                throw new AttendanceAppException(
+                    'DUPLICATE_PUNCH',
+                    'Attendance for today is already closed.',
+                    409
+                );
+            }
+        } elseif ($punchMode === AttendanceStation::MODE_CHECK_IN) {
             if ($existing !== null && $existing->status !== 'cancelled') {
                 throw new AttendanceAppException(
                     'DUPLICATE_PUNCH',
@@ -94,6 +115,14 @@ class AttendanceWriter
             }
         }
 
+        if ($punchMode === AttendanceStation::MODE_CHECK_OUT && $existing !== null && $effectiveAt->lt($existing->check_in_at)) {
+            throw new AttendanceAppException(
+                'ATTENDANCE_RULE_REJECTED',
+                'Check-out time cannot be earlier than check-in time.',
+                422
+            );
+        }
+
         return [
             'punch_type' => $punchMode,
             'attendance_date' => $attendanceDate,
@@ -120,9 +149,10 @@ class AttendanceWriter
                 ->firstOrFail();
 
             $meta = $this->assertEligible($lockedEmployee, $punchMode, $effectiveAt);
+            $resolvedPunchMode = $meta['punch_type'];
             $attendanceDate = $meta['attendance_date'];
 
-            if ($punchMode === AttendanceStation::MODE_CHECK_IN) {
+            if ($resolvedPunchMode === AttendanceStation::MODE_CHECK_IN) {
                 return $this->lateArrival->recordCheckIn(
                     $lockedEmployee,
                     $effectiveAt,

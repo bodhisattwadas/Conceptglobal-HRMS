@@ -205,10 +205,11 @@ class StationController extends BaseAttendanceApiController
         }
 
         $validated = $request->validate([
-            'mode' => ['required', 'string', Rule::in(AttendanceStation::VALID_MODES)],
+            'mode' => ['nullable', 'string', Rule::in(AttendanceStation::VALID_MODES)],
         ]);
 
-        $started = $this->sessionService->startSession($station, $user, $validated['mode'], $request);
+        $mode = (string) ($validated['mode'] ?? AttendanceStation::MODE_AUTO);
+        $started = $this->sessionService->startSession($station, $user, $mode, $request);
 
         return $this->jsonNoStore([
             'session_id' => $started['session']->id,

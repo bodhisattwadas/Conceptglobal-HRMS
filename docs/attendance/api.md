@@ -27,7 +27,7 @@ Common status codes: `400 QR_FORMAT_INVALID`, `401 AUTH_REQUIRED`, `403 NOT_AUTH
 | `GET` | `/stations` | `AttendanceStationPolicy::viewAny` | `attendance-app-admin` (60/m) | Scoped station list & live session metadata |
 | `POST` | `/stations` | `AttendanceStationPolicy::manage` | `attendance-app-admin` | Create station (`company_id`, `name`, `code`, `location_label`, `allowed_modes`) |
 | `PATCH` | `/stations/{station}` | `AttendanceStationPolicy::manage` | `attendance-app-admin` | Update/enable/disable station |
-| `POST` | `/stations/{station}/sessions` | `AttendanceStationPolicy::operate` | `attendance-app-admin` | Start QR session (`mode`: `CHECK_IN` \| `CHECK_OUT`) |
+| `POST` | `/stations/{station}/sessions` | `AttendanceStationPolicy::operate` | `attendance-app-admin` | Start QR session (`mode`: `AUTO` default [Entry & Exit], or explicit `CHECK_IN` \| `CHECK_OUT`) |
 | `GET` | `/sessions/{session}/current-qr` | `AttendanceSessionPolicy::operate` | `attendance-app-poll` (120/m) | Side-effect-free read of current QR & `needs_refresh` flag |
 | `POST` | `/sessions/{session}/refresh` | `AttendanceSessionPolicy::operate` | `attendance-app-poll` | Atomically replace expired QR token (idempotent while unexpired) |
 | `POST` | `/sessions/{session}/stop` | `AttendanceSessionPolicy::operate` | `attendance-app-admin` | Normal stop (revokes unused QR; unexpired pending captures may finish) |
