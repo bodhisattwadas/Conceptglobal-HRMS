@@ -76,6 +76,7 @@ class AdversarialRegressionTest extends TestCase
             'is_active' => true,
         ]);
 
+        $adminUser = User::factory()->create(['access_level' => 'super_admin']);
         $viewOnlyPayrollUser = User::factory()->create([
             'access_level' => 'employee',
             'module_permissions' => ['payroll.view'],
@@ -127,14 +128,18 @@ class AdversarialRegressionTest extends TestCase
         $this->get(route('payroll.reimbursements.download', ['reimbursement' => $reimbursement, 'attachment' => -1]))->assertNotFound();
         $this->get(route('payroll.reimbursements.download', ['reimbursement' => $reimbursement, 'attachment' => 'abc']))->assertNotFound();
 
+        // Owner and Admin can download ?attachment=0; non-admin manager and peers get 403
         $this->actingAs($managerUser)
             ->get(route('payroll.reimbursements.download', ['reimbursement' => $reimbursement, 'attachment' => 0]))
+            ->assertForbidden();
+        $this->actingAs($adminUser)
+            ->get(route('payroll.reimbursements.download', ['reimbursement' => $reimbursement, 'attachment' => 0]))
             ->assertOk();
-        $this->actingAs($managerUser)
+        $this->actingAs($adminUser)
             ->get(route('payroll.reimbursements.download', ['reimbursement' => $reimbursement, 'attachment' => 99]))
             ->assertNotFound();
 
-        // Non-owner / non-manager gets 403 even on ?attachment=99 or ?attachment=0
+        // Non-owner / non-admin gets 403 even on ?attachment=99 or ?attachment=0
         $this->actingAs($otherUser)
             ->get(route('payroll.reimbursements.download', ['reimbursement' => $reimbursement, 'attachment' => 99]))
             ->assertForbidden();
@@ -142,8 +147,9 @@ class AdversarialRegressionTest extends TestCase
             ->get(route('payroll.reimbursements.download', ['reimbursement' => $reimbursement, 'attachment' => 0]))
             ->assertForbidden();
 
-        // Approve as manager, then employee & payroll.view-only cannot mark-paid
-        $this->actingAs($managerUser)->post(route('payroll.reimbursements.approve', $reimbursement))->assertRedirect();
+        // Manager (employee), employee & payroll.view-only cannot approve/mark-paid; Admin can approve
+        $this->actingAs($managerUser)->post(route('payroll.reimbursements.approve', $reimbursement))->assertForbidden();
+        $this->actingAs($adminUser)->post(route('payroll.reimbursements.approve', $reimbursement))->assertRedirect();
         $this->actingAs($employeeUser)->post(route('payroll.reimbursements.mark-paid', $reimbursement))->assertForbidden();
         $this->actingAs($viewOnlyPayrollUser)->post(route('payroll.reimbursements.mark-paid', $reimbursement))->assertForbidden();
     }
@@ -502,11 +508,12 @@ class AdversarialRegressionTest extends TestCase
             $mixedReq->wfhDays()->orderBy('wfh_date')->pluck('status')->all()
         );
 
-        // Refusing mixed-tier request leaves NO dangling intimated days and restores October quota to 0
-        $this->actingAs($srManagerUser)->patch(route('work-from-home.approvals.refuse', $mixedReq), ['reason' => 'Busy week']);
+        // Non-admin manager gets 403; Admin refusing mixed-tier request restores October quota to 0
+        $this->actingAs($srManagerUser)->patch(route('work-from-home.approvals.refuse', $mixedReq), ['reason' => 'Busy week'])->assertForbidden();
+        $this->actingAs($hrUser)->patch(route('work-from-home.approvals.refuse', $mixedReq), ['reason' => 'Busy week'])->assertRedirect();
         $this->assertSame(0, app(WorkFromHomePolicyService::class)->activeDaysInMonth($employee, '2026-10'));
 
-        // Re-submit mixed-tier request (now slots 1-3 again, weekdays Mon-Wed), test non-direct-report and same-day approval rejection
+        // Re-submit mixed-tier request (now slots 1-3 again, weekdays Mon-Wed), test non-admin denied and same-day approval rejection
         $this->actingAs($employeeUser)->post(route('work-from-home.requests.store'), [
             'specific_dates' => ['2026-10-12', '2026-10-13', '2026-10-14'],
             'description' => 'Mixed re-submit',
@@ -515,14 +522,15 @@ class AdversarialRegressionTest extends TestCase
 
         $this->actingAs($otherManagerUser)->patch(route('work-from-home.approvals.approve', $mixed2))->assertForbidden();
 
-        // Same-day approval on slot 3's wfh_date (2026-10-14) must be rejected
+        // Same-day approval on slot 3's wfh_date (2026-10-14) must be rejected for Admin too
         Carbon::setTestNow(Carbon::create(2026, 10, 14, 8, 0, 0));
-        $this->actingAs($srManagerUser)->patch(route('work-from-home.approvals.approve', $mixed2))->assertSessionHasErrors('status');
+        $this->actingAs($hrUser)->patch(route('work-from-home.approvals.approve', $mixed2))->assertSessionHasErrors('status');
         $this->assertSame('to_approve', $mixed2->fresh()->status);
 
-        // Prior approval on 2026-10-13 succeeds
+        // Prior approval on 2026-10-13: non-admin manager is denied, Admin succeeds
         Carbon::setTestNow(Carbon::create(2026, 10, 13, 18, 0, 0));
-        $this->actingAs($srManagerUser)->patch(route('work-from-home.approvals.approve', $mixed2))->assertSessionHas('status');
+        $this->actingAs($srManagerUser)->patch(route('work-from-home.approvals.approve', $mixed2))->assertForbidden();
+        $this->actingAs($hrUser)->patch(route('work-from-home.approvals.approve', $mixed2))->assertSessionHas('status');
         $this->assertSame('approved', $mixed2->fresh()->status);
 
         // 5 weekday dates in one month rejected (both specific_dates and from_date/to_date range)

@@ -160,13 +160,11 @@ class PayrollDeductionController extends Controller
 
     private function isPayrollAdmin(?User $user): bool
     {
-        return $user !== null
-            && ($user->isSuperAdmin() || $user->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']));
+        return $user !== null && $user->isSuperAdmin();
     }
 
     private function canManageDeductions(?User $user): bool
     {
-        return $user !== null
-            && ($user->isSuperAdmin() || $user->hasAnyModulePermission(['payroll.manage', 'payroll.approve']));
+        return $user !== null && $user->isSuperAdmin();
     }
 }

@@ -49,7 +49,7 @@ class EmployeeConfidentialityEdgeCasesTest extends TestCase
         ]);
 
         $this->actingAs($unexpectedUser);
-        $this->get('/')->assertRedirect(route('employee.dashboard'));
+        $this->get('/')->assertForbidden();
         $this->get(route('employee.dashboard'))->assertForbidden();
         $this->get(route('organization.index'))->assertForbidden();
         $this->get(route('employees.index'))->assertForbidden();

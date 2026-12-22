@@ -141,7 +141,7 @@
                     <td>
                         @php
                             $availableCaptures = $record->captures->whereNull('purged_at');
-                            $canSeePhoto = auth()->user()?->hasModulePermission('attendance.captures.view')
+                            $canSeePhoto = $isSuperAdmin
                                 || (auth()->user()?->employee && (int) auth()->user()->employee->id === (int) $record->employee_id);
                         @endphp
                         @if ($availableCaptures->isNotEmpty() && $canSeePhoto)

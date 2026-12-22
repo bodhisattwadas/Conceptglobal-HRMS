@@ -21,6 +21,7 @@ use App\Http\Controllers\TimesheetController;
 use App\Http\Controllers\WorkFromHomeController;
 use App\Http\Middleware\EnsureActiveEmployee;
 use App\Http\Middleware\EnsureAttendanceAppEnabled;
+use App\Http\Middleware\EnsurePasswordChanged;
 use Illuminate\Support\Facades\Route;
 
 // Register dedicated QR Attendance subdomain routes FIRST so "/" on that host serves the PWA instead of the main HRMS dashboard.
@@ -47,33 +48,40 @@ Route::post('/logout', [SessionController::class, 'destroy'])
     ->middleware(['auth', EnsureActiveEmployee::class])
     ->name('logout');
 
-Route::middleware(['auth', EnsureActiveEmployee::class])->group(function (): void {
+Route::middleware(['auth', EnsureActiveEmployee::class, EnsurePasswordChanged::class, 'access:employee,super_admin'])->group(function (): void {
     Route::get('/account/password', [PasswordController::class, 'edit'])->name('account.password.edit');
     Route::put('/account/password', [PasswordController::class, 'update'])->name('account.password.update');
 });
 
 Route::middleware(['auth', EnsureActiveEmployee::class, 'access:employee'])->prefix('employee')->name('employee.')->group(function (): void {
-    Route::get('/dashboard', [EmployeePortalController::class, 'dashboard'])->name('dashboard');
-    Route::get('/profile/edit', [EmployeePortalController::class, 'editProfile'])->name('profile.edit');
-    Route::put('/profile', [EmployeePortalController::class, 'updateProfile'])->name('profile.update');
-    Route::get('/cv/download', [EmployeePortalController::class, 'downloadCv'])->name('cv.download');
-    Route::get('/documents/{documentIndex}/download', [EmployeePortalController::class, 'downloadDocument'])
-        ->whereNumber('documentIndex')
-        ->name('documents.download');
-    Route::get('/payslips', [EmployeePortalController::class, 'payslips'])->name('payslips.index');
-    Route::get('/payslips/{payslip}', [EmployeePortalController::class, 'showPayslip'])
-        ->whereNumber('payslip')
-        ->name('payslips.show');
-    Route::get('/payslips/{payslip}/download', [EmployeePortalController::class, 'downloadPayslip'])
-        ->whereNumber('payslip')
-        ->name('payslips.download');
-    Route::get('/timesheets', [EmployeePortalController::class, 'timesheets'])->name('timesheets.index');
-    Route::get('/timesheets/{timesheet}', [EmployeePortalController::class, 'timesheetShow'])
-        ->whereNumber('timesheet')
-        ->name('timesheets.show');
+    Route::get('/password', [PasswordController::class, 'edit'])->name('password.edit');
+    Route::put('/password', [PasswordController::class, 'update'])->name('password.update');
+
+    Route::middleware([EnsurePasswordChanged::class])->group(function (): void {
+        Route::get('/dashboard', [EmployeePortalController::class, 'dashboard'])->name('dashboard');
+        Route::get('/profile/edit', [EmployeePortalController::class, 'editProfile'])->name('profile.edit');
+        Route::put('/profile', [EmployeePortalController::class, 'updateProfile'])->name('profile.update');
+        Route::get('/cv/download', [EmployeePortalController::class, 'downloadCv'])->name('cv.download');
+        Route::get('/documents/{documentIndex}/download', [EmployeePortalController::class, 'downloadDocument'])
+            ->whereNumber('documentIndex')
+            ->name('documents.download');
+        Route::get('/payslips', [EmployeePortalController::class, 'payslips'])->name('payslips.index');
+        Route::get('/payslips/{payslip}', [EmployeePortalController::class, 'showPayslip'])
+            ->whereNumber('payslip')
+            ->name('payslips.show');
+        Route::get('/payslips/{payslip}/download', [EmployeePortalController::class, 'downloadPayslip'])
+            ->whereNumber('payslip')
+            ->name('payslips.download');
+        Route::get('/timesheets', [EmployeePortalController::class, 'timesheets'])->name('timesheets.index');
+        Route::get('/timesheets/{timesheet}', [EmployeePortalController::class, 'timesheetShow'])
+            ->whereNumber('timesheet')
+            ->name('timesheets.show');
+    });
 });
 
-Route::get('/', DashboardController::class)->middleware(['auth', EnsureActiveEmployee::class])->name('dashboard');
+Route::get('/', DashboardController::class)
+    ->middleware(['auth', EnsureActiveEmployee::class, EnsurePasswordChanged::class, 'access:employee,super_admin'])
+    ->name('dashboard');
 
 Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->group(function (): void {
     Route::get('/organization', [OrganizationController::class, 'index'])->name('organization.index');
@@ -97,6 +105,7 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->
 
     Route::patch('/employees/{employee}/archive', [EmployeeController::class, 'archive'])->name('employees.archive');
     Route::patch('/employees/{employee}/restore', [EmployeeController::class, 'restore'])->name('employees.restore');
+    Route::post('/employees/{employee}/password-reset', [EmployeeController::class, 'resetPassword'])->name('employees.password.reset');
     Route::get('/employees/{employee}/documents/create', [EmployeeController::class, 'createDocument'])->name('employees.documents.create');
     Route::post('/employees/{employee}/documents', [EmployeeController::class, 'storeDocument'])->name('employees.documents.store');
     Route::get('/employees/{employee}/cv/download', [EmployeeController::class, 'downloadCv'])->name('employees.cv.download');
@@ -131,6 +140,12 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->
             ->whereNumber('device')
             ->name('device.show');
         Route::get('/reporting', [AttendanceController::class, 'reporting'])->name('reporting');
+        Route::patch('/regularizations/{regularization}/approve', [AttendanceController::class, 'approveRegularization'])
+            ->whereNumber('regularization')
+            ->name('regularization.approve');
+        Route::patch('/regularizations/{regularization}/reject', [AttendanceController::class, 'rejectRegularization'])
+            ->whereNumber('regularization')
+            ->name('regularization.reject');
     });
 
     Route::get('/leaves/types', [LeaveController::class, 'types'])->name('leaves.types');
@@ -195,6 +210,12 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->
         Route::get('/settings', [PayrollController::class, 'settings'])->name('settings.edit');
         Route::post('/settings', [PayrollController::class, 'updateSettings'])->name('settings.update');
 
+        Route::post('/reimbursements/{reimbursement}/approve', [PayrollReimbursementController::class, 'approve'])
+            ->whereNumber('reimbursement')
+            ->name('reimbursements.approve');
+        Route::post('/reimbursements/{reimbursement}/refuse', [PayrollReimbursementController::class, 'refuse'])
+            ->whereNumber('reimbursement')
+            ->name('reimbursements.refuse');
         Route::post('/reimbursements/{reimbursement}/mark-paid', [PayrollReimbursementController::class, 'markPaid'])
             ->whereNumber('reimbursement')
             ->name('reimbursements.mark-paid');
@@ -223,10 +244,29 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->
         Route::post('/{timesheet}/reject', [TimesheetController::class, 'reject'])->name('reject');
     });
 
+    Route::prefix('work-from-home')->name('work-from-home.')->group(function (): void {
+        Route::get('/approvals', [WorkFromHomeController::class, 'approvals'])->name('approvals');
+        Route::get('/reporting', [WorkFromHomeController::class, 'reporting'])->name('reporting');
+        Route::get('/reporting/export', [WorkFromHomeController::class, 'export'])->name('reporting.export');
+        Route::post('/excess-absence', [WorkFromHomeController::class, 'recordExcessAbsence'])->name('excess-absence');
+        Route::post('/requests/{leaveRequest}/cancel', [WorkFromHomeController::class, 'cancel'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.cancel');
+        Route::patch('/approvals/{leaveRequest}/approve', [WorkFromHomeController::class, 'approve'])
+            ->whereNumber('leaveRequest')
+            ->name('approvals.approve');
+        Route::patch('/approvals/{leaveRequest}/refuse', [WorkFromHomeController::class, 'refuse'])
+            ->whereNumber('leaveRequest')
+            ->name('approvals.refuse');
+        Route::patch('/approvals/{leaveRequest}/draft', [WorkFromHomeController::class, 'markDraft'])
+            ->whereNumber('leaveRequest')
+            ->name('approvals.draft');
+    });
+
     Route::get('/projects/tasks/{task}', [ProjectTaskController::class, 'show'])->name('projects.tasks.show');
 });
 
-Route::middleware(['auth', EnsureActiveEmployee::class])->group(function (): void {
+Route::middleware(['auth', EnsureActiveEmployee::class, EnsurePasswordChanged::class, 'access:employee,super_admin'])->group(function (): void {
     Route::prefix('attendance')->name('attendance.')->group(function (): void {
         Route::get('/check', [AttendanceController::class, 'checkInOut'])->name('check');
         Route::post('/toggle', [AttendanceController::class, 'toggle'])->name('toggle');
@@ -234,12 +274,6 @@ Route::middleware(['auth', EnsureActiveEmployee::class])->group(function (): voi
         Route::get('/regularizations/{regularization}', [AttendanceController::class, 'regularization'])
             ->whereNumber('regularization')
             ->name('regularization.show');
-        Route::patch('/regularizations/{regularization}/approve', [AttendanceController::class, 'approveRegularization'])
-            ->whereNumber('regularization')
-            ->name('regularization.approve');
-        Route::patch('/regularizations/{regularization}/reject', [AttendanceController::class, 'rejectRegularization'])
-            ->whereNumber('regularization')
-            ->name('regularization.reject');
     });
 
     Route::prefix('payroll')->name('payroll.')->group(function (): void {
@@ -255,12 +289,6 @@ Route::middleware(['auth', EnsureActiveEmployee::class])->group(function (): voi
         Route::get('/reimbursements/{reimbursement}/download', [PayrollReimbursementController::class, 'download'])
             ->whereNumber('reimbursement')
             ->name('reimbursements.download');
-        Route::post('/reimbursements/{reimbursement}/approve', [PayrollReimbursementController::class, 'approve'])
-            ->whereNumber('reimbursement')
-            ->name('reimbursements.approve');
-        Route::post('/reimbursements/{reimbursement}/refuse', [PayrollReimbursementController::class, 'refuse'])
-            ->whereNumber('reimbursement')
-            ->name('reimbursements.refuse');
     });
 
     Route::get('/loans', [LoanController::class, 'index'])->name('loans.index');
@@ -297,27 +325,31 @@ Route::middleware(['auth', EnsureActiveEmployee::class])->group(function (): voi
             ->whereNumber('leaveRequest')
             ->name('requests.show');
     });
-});
 
-Route::middleware(['auth', EnsureActiveEmployee::class])->prefix('work-from-home')->name('work-from-home.')->group(function (): void {
-    Route::get('/requests', [WorkFromHomeController::class, 'requests'])->name('requests');
-    Route::get('/my-requests', [WorkFromHomeController::class, 'myRequests'])->name('my-requests');
-    Route::get('/approvals', [WorkFromHomeController::class, 'approvals'])->name('approvals');
-    Route::get('/reporting', [WorkFromHomeController::class, 'reporting'])->name('reporting');
-    Route::get('/reporting/export', [WorkFromHomeController::class, 'export'])->name('reporting.export');
-    Route::get('/requests/create', [WorkFromHomeController::class, 'create'])->name('requests.create');
-    Route::post('/requests', [WorkFromHomeController::class, 'store'])->name('requests.store');
-    Route::post('/excess-absence', [WorkFromHomeController::class, 'recordExcessAbsence'])->name('excess-absence');
-    Route::get('/requests/{leaveRequest}', [WorkFromHomeController::class, 'show'])->name('requests.show');
-    Route::get('/requests/{leaveRequest}/edit', [WorkFromHomeController::class, 'edit'])->name('requests.edit');
-    Route::put('/requests/{leaveRequest}', [WorkFromHomeController::class, 'update'])->name('requests.update');
-    Route::delete('/requests/{leaveRequest}', [WorkFromHomeController::class, 'destroy'])->name('requests.destroy');
-    Route::post('/requests/{leaveRequest}/submit', [WorkFromHomeController::class, 'submit'])->name('requests.submit');
-    Route::post('/requests/{leaveRequest}/withdraw', [WorkFromHomeController::class, 'withdraw'])->name('requests.withdraw');
-    Route::post('/requests/{leaveRequest}/cancel', [WorkFromHomeController::class, 'cancel'])->name('requests.cancel');
-    Route::patch('/approvals/{leaveRequest}/approve', [WorkFromHomeController::class, 'approve'])->name('approvals.approve');
-    Route::patch('/approvals/{leaveRequest}/refuse', [WorkFromHomeController::class, 'refuse'])->name('approvals.refuse');
-    Route::patch('/approvals/{leaveRequest}/draft', [WorkFromHomeController::class, 'markDraft'])->name('approvals.draft');
+    Route::prefix('work-from-home')->name('work-from-home.')->group(function (): void {
+        Route::get('/requests', [WorkFromHomeController::class, 'requests'])->name('requests');
+        Route::get('/my-requests', [WorkFromHomeController::class, 'myRequests'])->name('my-requests');
+        Route::get('/requests/create', [WorkFromHomeController::class, 'create'])->name('requests.create');
+        Route::post('/requests', [WorkFromHomeController::class, 'store'])->name('requests.store');
+        Route::get('/requests/{leaveRequest}', [WorkFromHomeController::class, 'show'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.show');
+        Route::get('/requests/{leaveRequest}/edit', [WorkFromHomeController::class, 'edit'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.edit');
+        Route::put('/requests/{leaveRequest}', [WorkFromHomeController::class, 'update'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.update');
+        Route::delete('/requests/{leaveRequest}', [WorkFromHomeController::class, 'destroy'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.destroy');
+        Route::post('/requests/{leaveRequest}/submit', [WorkFromHomeController::class, 'submit'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.submit');
+        Route::post('/requests/{leaveRequest}/withdraw', [WorkFromHomeController::class, 'withdraw'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.withdraw');
+    });
 });
 
 require __DIR__.'/attendance_app.php';

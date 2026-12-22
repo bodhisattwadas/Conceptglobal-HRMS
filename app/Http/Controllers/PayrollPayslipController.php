@@ -93,7 +93,7 @@ class PayrollPayslipController extends Controller
     public function create(Request $request): View
     {
         $user = $request->user();
-        abort_unless($user && ($user->isSuperAdmin() || $user->hasModulePermission('payroll.manage')), 403);
+        abort_unless($user && $user->isSuperAdmin(), 403);
 
         return view('payroll.payslip-form', [
             'mode' => 'create',
@@ -252,7 +252,7 @@ class PayrollPayslipController extends Controller
     public function edit(Request $request, PayrollPayslip $payslip, PayslipSnapshotService $snapshots): View|RedirectResponse
     {
         $user = $request->user();
-        abort_unless($user && ($user->isSuperAdmin() || $user->hasModulePermission('payroll.manage')), 403);
+        abort_unless($user && $user->isSuperAdmin(), 403);
 
         $payslip->load([
             'employee.workInformation.department',

@@ -46,11 +46,7 @@ class PayrollReimbursementController extends Controller
                 $query->where('employee_id', $employeeId);
             }
         } else {
-            $ownEmployeeId = $user->employee->id;
-            $query->where(function ($q) use ($ownEmployeeId): void {
-                $q->where('employee_id', $ownEmployeeId)
-                    ->orWhereHas('employee.workInformation', fn ($wq) => $wq->where('reporting_manager_id', $ownEmployeeId));
-            });
+            $query->where('employee_id', $user->employee->id);
         }
 
         $reimbursements = $query->latest()->paginate(20)->withQueryString();
@@ -391,25 +387,12 @@ class PayrollReimbursementController extends Controller
 
     private function isPayrollAdmin(?User $user): bool
     {
-        return $user !== null
-            && ($user->isSuperAdmin() || $user->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']));
+        return $user !== null && $user->isSuperAdmin();
     }
 
     private function canManagePayroll(?User $user): bool
     {
-        return $user !== null
-            && ($user->isSuperAdmin() || $user->hasAnyModulePermission(['payroll.manage', 'payroll.approve']));
-    }
-
-    private function isReportingManagerOf(?User $user, ?Employee $employee): bool
-    {
-        if (! $user?->employee || ! $employee || (int) $employee->id === (int) $user->employee->id) {
-            return false;
-        }
-
-        $employee->loadMissing('workInformation');
-
-        return (int) $employee->workInformation?->reporting_manager_id === (int) $user->employee->id;
+        return $user !== null && $user->isSuperAdmin();
     }
 
     private function canViewReimbursement(?User $user, PayrollReimbursement $reimbursement): bool
@@ -418,31 +401,11 @@ class PayrollReimbursementController extends Controller
             return true;
         }
 
-        if ($user?->employee && (int) $reimbursement->employee_id === (int) $user->employee->id) {
-            return true;
-        }
-
-        return $this->isReportingManagerOf($user, $reimbursement->employee);
+        return $user?->employee !== null && (int) $reimbursement->employee_id === (int) $user->employee->id;
     }
 
     private function canApproveReimbursement(?User $user, PayrollReimbursement $reimbursement): bool
     {
-        if (! $user) {
-            return false;
-        }
-
-        if ($user->isSuperAdmin()) {
-            return true;
-        }
-
-        if ($user->employee && (int) $reimbursement->employee_id === (int) $user->employee->id) {
-            return false;
-        }
-
-        if ($this->canManagePayroll($user)) {
-            return true;
-        }
-
-        return $this->isReportingManagerOf($user, $reimbursement->employee);
+        return $user !== null && $user->isSuperAdmin();
     }
 }

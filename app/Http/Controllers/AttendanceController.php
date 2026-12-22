@@ -490,21 +490,7 @@ class AttendanceController extends Controller
 
     private function canApproveOrRejectRegularization(?User $user, AttendanceRegularizationRequest $regularization): bool
     {
-        if ($user?->isSuperAdmin()) {
-            return true;
-        }
-
-        if (! $user?->employee) {
-            return false;
-        }
-
-        if ((int) $regularization->employee_id === (int) $user->employee->id) {
-            return false;
-        }
-
-        $regularization->loadMissing('employee.workInformation');
-
-        return (int) $regularization->employee?->workInformation?->reporting_manager_id === (int) $user->employee->id;
+        return $user?->isSuperAdmin() ?? false;
     }
 
     private function authorizeRegularizationAction(Request $request, AttendanceRegularizationRequest $regularization): void

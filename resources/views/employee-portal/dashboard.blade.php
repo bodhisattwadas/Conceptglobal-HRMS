@@ -29,6 +29,10 @@
         <a href="{{ route('employee.timesheets.index') }}" class="btn btn-outline-secondary">My Timesheets</a>
         <a href="{{ route('employee.payslips.index') }}" class="btn btn-outline-secondary">My Payslips</a>
         <a href="{{ route('employee.profile.edit') }}" class="btn btn-outline-primary">Edit Profile</a>
+        <a href="{{ route('employee.password.edit') }}" class="btn btn-outline-dark">
+            <i class="bi bi-key"></i>
+            Change Password
+        </a>
     </div>
 </div>
 

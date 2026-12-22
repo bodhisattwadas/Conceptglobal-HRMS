@@ -3,7 +3,7 @@
 @section('content')
     @php
         $authUser = auth()->user();
-        $canManagePayroll = $authUser && ($authUser->isSuperAdmin() || $authUser->hasModulePermission('payroll.manage'));
+        $canManagePayroll = $authUser && $authUser->isSuperAdmin();
     @endphp
 
     @include('payroll._nav')

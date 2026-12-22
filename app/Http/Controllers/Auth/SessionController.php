@@ -30,6 +30,16 @@ class SessionController extends Controller
         }
 
         $user = $request->user()->loadMissing('employee');
+        if (! $user->hasValidAccessLevel()) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            throw ValidationException::withMessages([
+                'email' => 'Your account is not configured for portal access. Please contact HR.',
+            ]);
+        }
+
         if ($user->employee !== null && ! $user->employee->is_active) {
             Auth::logout();
             $request->session()->invalidate();
@@ -41,6 +51,12 @@ class SessionController extends Controller
         }
 
         $request->session()->regenerate();
+
+        if ($user->requiresPasswordReset()) {
+            return redirect()
+                ->route('employee.password.edit')
+                ->with('warning', 'Your administrator set a temporary password. You must set a new password meeting all security requirements before continuing.');
+        }
 
         return redirect()->intended($request->user()->isSuperAdmin() ? route('dashboard') : route('employee.dashboard'));
     }

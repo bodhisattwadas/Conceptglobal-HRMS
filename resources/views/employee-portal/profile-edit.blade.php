@@ -61,7 +61,13 @@
     @method('put')
 
     <div class="card table-card">
-        <div class="card-header bg-white fw-semibold">My Profile</div>
+        <div class="card-header bg-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <span class="fw-semibold">My Profile</span>
+            <a href="{{ route('employee.password.edit') }}" class="btn btn-sm btn-outline-dark">
+                <i class="bi bi-key"></i>
+                Change Password
+            </a>
+        </div>
         <div class="card-body">
             <div class="row g-3 align-items-start">
                 <div class="col-lg-9">

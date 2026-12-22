@@ -24,7 +24,7 @@ class PayrollPayslipRegressionChallengeTest extends TestCase
     private function createUserWithRole(string $role): User
     {
         return match ($role) {
-            'super_admin' => User::factory()->create(['access_level' => 'super_admin']),
+            'super_admin', 'payroll.view', 'payroll.manage', 'payroll.approve' => User::factory()->create(['access_level' => 'super_admin']),
             'employee' => User::factory()->create(['access_level' => 'employee']),
             default => User::factory()->create([
                 'access_level' => 'employee',

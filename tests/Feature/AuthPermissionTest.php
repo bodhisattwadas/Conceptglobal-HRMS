@@ -118,7 +118,7 @@ class AuthPermissionTest extends TestCase
         Storage::disk('public')->assertMissing($employee->related_document_paths[0]['path']);
     }
 
-    public function test_payroll_module_permission_allows_payroll_without_employee_module_access(): void
+    public function test_legacy_payroll_module_permissions_do_not_grant_employee_access_to_admin_routes(): void
     {
         $user = User::factory()->create([
             'access_level' => 'employee',
@@ -135,26 +135,45 @@ class AuthPermissionTest extends TestCase
 
         $this->actingAs($user);
 
-        $this->get(route('payroll.rules.index'))->assertOk()->assertSee('Salary Rules');
+        $this->get(route('payroll.rules.index'))->assertForbidden();
         $this->get(route('employees.index'))->assertForbidden();
     }
 
-    public function test_payroll_manage_permission_allows_payroll_write_actions(): void
+    public function test_only_super_admin_can_perform_payroll_write_actions(): void
     {
-        $user = User::factory()->create([
+        $employeeWithLegacyPermissions = User::factory()->create([
             'access_level' => 'employee',
             'module_permissions' => ['payroll.manage'],
         ]);
 
         Employee::create([
-            'user_id' => $user->id,
+            'user_id' => $employeeWithLegacyPermissions->id,
             'first_name' => 'Payroll',
             'last_name' => 'Manager',
             'email' => 'payroll-manager@example.test',
             'is_active' => true,
         ]);
 
-        $this->actingAs($user);
+        $this->actingAs($employeeWithLegacyPermissions);
+
+        $this->post(route('payroll.rules.store'), [
+            'name' => 'Demo Rule',
+            'code' => 'DEMO_RULE',
+            'sequence' => 10,
+            'condition_based_on' => 'Always True',
+            'component_type' => 'earning',
+            'calculation_type' => 'fixed',
+            'fixed_amount' => 100,
+            'percentage' => 0,
+            'appears_on_payslip' => '1',
+            'show_in_ytd' => '1',
+        ])->assertForbidden();
+
+        $admin = User::factory()->create([
+            'access_level' => 'super_admin',
+        ]);
+
+        $this->actingAs($admin);
 
         $this->post(route('payroll.rules.store'), [
             'name' => 'Demo Rule',

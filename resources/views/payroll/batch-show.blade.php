@@ -3,8 +3,8 @@
 @section('content')
     @php
         $authUser = auth()->user();
-        $canManagePayroll = $authUser && ($authUser->isSuperAdmin() || $authUser->hasModulePermission('payroll.manage'));
-        $canApprovePayroll = $authUser && ($authUser->isSuperAdmin() || $authUser->hasModulePermission('payroll.approve'));
+        $canManagePayroll = $authUser && $authUser->isSuperAdmin();
+        $canApprovePayroll = $canManagePayroll;
         $hasLockedPayslips = $batch->payslips->contains(fn ($p) => in_array($p->status, ['approved', 'done'], true));
         $batchEditable = in_array($batch->state, ['draft', 'computed'], true) && ! $hasLockedPayslips;
         $batchAllowsSlipBulkDelete = $canManagePayroll && in_array($batch->state, ['draft', 'computed'], true);

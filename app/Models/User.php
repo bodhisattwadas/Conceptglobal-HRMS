@@ -7,8 +7,8 @@ use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
 #[Fillable([
@@ -39,6 +39,8 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'module_permissions' => 'array',
+            'must_change_password' => 'boolean',
+            'password_changed_at' => 'datetime',
             'desktop_api_token_last_used_at' => 'datetime',
         ];
     }
@@ -53,30 +55,28 @@ class User extends Authenticatable
         return $this->access_level === 'employee';
     }
 
+    public function hasValidAccessLevel(): bool
+    {
+        return $this->isSuperAdmin() || $this->isEmployee();
+    }
+
+    public function requiresPasswordReset(): bool
+    {
+        return $this->isEmployee() && (bool) $this->must_change_password;
+    }
+
     public function hasModulePermission(string $permission): bool
     {
-        if ($this->isSuperAdmin()) {
-            return true;
-        }
-
-        $permissions = $this->module_permissions ?? [];
-
-        return in_array($permission, $permissions, true);
+        return $this->isSuperAdmin();
     }
 
     public function hasAnyModulePermission(array $permissions): bool
     {
-        foreach ($permissions as $permission) {
-            if ($this->hasModulePermission($permission)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->isSuperAdmin();
     }
+
     public function employee(): HasOne
     {
         return $this->hasOne(Employee::class);
     }
 }
-

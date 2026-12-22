@@ -61,6 +61,21 @@ class AuthController extends BaseAttendanceApiController
             );
         }
 
+        if ($user->requiresPasswordReset()) {
+            Auth::logout();
+            if ($request->hasSession()) {
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+            }
+
+            return $this->errorResponse(
+                $request,
+                'PASSWORD_RESET_REQUIRED',
+                'Password reset required. Please sign in to the web portal and set a new password.',
+                403
+            );
+        }
+
         if ($request->hasSession()) {
             $request->session()->regenerate();
         }
@@ -93,6 +108,15 @@ class AuthController extends BaseAttendanceApiController
                 $request,
                 'EMPLOYEE_INACTIVE',
                 'Your employee account is inactive or archived. Please contact HR.',
+                403
+            );
+        }
+
+        if ($user->requiresPasswordReset()) {
+            return $this->errorResponse(
+                $request,
+                'PASSWORD_RESET_REQUIRED',
+                'Password reset required. Please sign in to the web portal and set a new password.',
                 403
             );
         }

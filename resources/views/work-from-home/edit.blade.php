@@ -7,12 +7,7 @@
         $wfhUser = auth()->user();
         $wfhAccess = app(\App\Services\WorkFromHomeAccessService::class);
         $canManageAll = $canManageAll ?? ($wfhUser && $wfhAccess->canManageAll($wfhUser));
-        $hasTeamOrAdminWfh = $wfhUser && (
-            $canManageAll
-            || $wfhAccess->canApprove($wfhUser)
-            || $wfhAccess->canReport($wfhUser)
-            || $wfhUser->hasModulePermission('wfh.team.view')
-        );
+        $hasTeamOrAdminWfh = $wfhUser && $wfhUser->isSuperAdmin();
         $selectedEmployeeId = $canManageAll
             ? (int) old('employee_id', $requestModel->employee_id)
             : (int) ($employees->first()?->id ?? $requestModel->employee_id);

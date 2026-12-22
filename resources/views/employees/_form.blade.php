@@ -281,12 +281,12 @@
             <option value="employee" @selected(old('access_level', $employee?->user?->access_level ?? 'employee') === 'employee')>Employee</option>
             <option value="super_admin" @selected(old('access_level', $employee?->user?->access_level ?? 'employee') === 'super_admin')>Admin</option>
         </select>
-        <div class="form-text">Employee is the default. Admin gives super admin access.</div>
+        <div class="form-text">Employee gives self-service access only. Admin gives full portal administration access.</div>
     </div>
     <div class="col-md-4">
         <label class="form-label">Login Password</label>
-        <input name="login_password" type="password" class="form-control" autocomplete="new-password" placeholder="Enter new password">
-        <div class="form-text">Leave blank to keep the current password.</div>
+        <input name="login_password" type="password" class="form-control" autocomplete="new-password" placeholder="Enter temporary password (min 8 chars)">
+        <div class="form-text">Admin-set passwords must be shared manually; employees are required to reset it on next login.</div>
     </div>
     <div class="col-md-4">
         <label class="form-label">Annual Paid Leaves</label>
@@ -296,31 +296,6 @@
     <div class="col-md-4">
         <label class="form-label">Confirm Login Password</label>
         <input name="login_password_confirmation" type="password" class="form-control" autocomplete="new-password" placeholder="Confirm new password">
-    </div>
-    <div class="col-12">
-        <label class="form-label">Module Permissions</label>
-        <div class="d-flex flex-wrap gap-3 border rounded p-2">
-            @foreach([
-                'payroll.view' => 'Payroll View',
-                'payroll.manage' => 'Payroll Manage',
-                'payroll.approve' => 'Payroll Approve',
-                'wfh.request' => 'WFH Request',
-                'wfh.team.view' => 'WFH Team View',
-                'wfh.approve' => 'WFH Approve',
-                'wfh.manage' => 'WFH Manage',
-                'wfh.report' => 'WFH Reporting',
-                'attendance.station.operate' => 'QR Station Operator',
-                'attendance.station.manage' => 'QR Station Manage',
-                'attendance.station.revoke' => 'QR Session Security Revoke',
-                'attendance.captures.view' => 'Attendance Selfie Review',
-            ] as $permission => $label)
-                <label class="form-check-label">
-                    <input type="checkbox" class="form-check-input" name="module_permissions[]" value="{{ $permission }}" @checked(in_array($permission, $modulePermissions ?? [], true))>
-                    {{ $label }}
-                </label>
-            @endforeach
-        </div>
-        <div class="form-text">Super Admin ignores these because it already has every module permission.</div>
     </div>
         </div>
     </div>

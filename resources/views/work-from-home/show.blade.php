@@ -39,7 +39,7 @@
             @if($canChange && $request->status === 'to_approve')
                 <form method="post" action="{{ route('work-from-home.requests.withdraw', $request) }}">@csrf <button class="btn btn-oh-light btn-sm">Withdraw</button></form>
             @endif
-            @if($canChange && $request->status === 'refused')
+            @if($canApprove && $request->status === 'refused')
                 <form method="post" action="{{ route('work-from-home.approvals.draft', $request) }}">@csrf @method('patch')<button class="btn btn-oh-light btn-sm">Mark as Draft</button></form>
             @endif
             @if($canChange && in_array($request->status, ['draft', 'refused'], true))

@@ -247,7 +247,7 @@ class PayrollController extends Controller
     public function editBatch(Request $request, PayrollPayslipBatch $batch): View|RedirectResponse
     {
         $user = $request->user();
-        abort_unless($user && ($user->isSuperAdmin() || $user->hasModulePermission('payroll.manage')), 403);
+        abort_unless($user && $user->isSuperAdmin(), 403);
 
         if ($this->isBatchLocked($batch)) {
             return redirect()->route('payroll.batches.show', $batch)->withErrors([

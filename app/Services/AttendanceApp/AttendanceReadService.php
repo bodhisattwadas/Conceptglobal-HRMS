@@ -33,7 +33,7 @@ class AttendanceReadService
 
         $canOperateStations = Gate::forUser($user)->allows('viewAny', AttendanceStation::class);
         $canManageStations = Gate::forUser($user)->allows('manage', AttendanceStation::class);
-        $canRevokeSessions = $user->hasModulePermission('attendance.station.revoke');
+        $canRevokeSessions = $user->isSuperAdmin();
         $canViewCaptures = Gate::forUser($user)->allows('viewAny', AttendanceCapture::class);
 
         $todayStatus = null;

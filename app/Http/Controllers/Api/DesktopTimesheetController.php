@@ -43,6 +43,12 @@ class DesktopTimesheetController extends Controller
             ]);
         }
 
+        if ($user->requiresPasswordReset()) {
+            throw ValidationException::withMessages([
+                'email' => 'Password reset required. Please sign in to the web portal and set a new password first.',
+            ]);
+        }
+
         $token = Str::random(80);
         $user->forceFill([
             'desktop_api_token_hash' => hash('sha256', $token),
@@ -338,6 +344,7 @@ class DesktopTimesheetController extends Controller
             ->first();
 
         abort_if(! $user, 401, 'Invalid bearer token.');
+        abort_unless($user->hasValidAccessLevel(), 403, 'Account role is not authorized.');
 
         $ttlDays = max(1, (int) config('auth.desktop_token_ttl_days', 30));
         if ($user->desktop_api_token_last_used_at !== null
@@ -354,6 +361,7 @@ class DesktopTimesheetController extends Controller
 
         $employee = $user->employee()->with('workInformation.department')->first();
         abort_if(! $employee || ! $employee->is_active, 403, 'No active employee profile is linked to this user.');
+        abort_if($user->requiresPasswordReset(), 403, 'Password reset required. Please sign in to the web portal and set a new password.');
 
         return [$user, $employee];
     }

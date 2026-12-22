@@ -819,14 +819,12 @@ class LoanController extends Controller
 
     private function isPayrollAdmin(?User $user): bool
     {
-        return $user !== null
-            && ($user->isSuperAdmin() || $user->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']));
+        return $user !== null && $user->isSuperAdmin();
     }
 
     private function canManagePayrollLoans(?User $user): bool
     {
-        return $user !== null
-            && ($user->isSuperAdmin() || $user->hasAnyModulePermission(['payroll.manage', 'payroll.approve']));
+        return $user !== null && $user->isSuperAdmin();
     }
 
     private function authorizeLoanAccess(EmployeeLoan $loan): void

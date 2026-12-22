@@ -99,6 +99,38 @@
                             <div class="odoo-form-line"><b>Access Role</b><span>{{ $employee->user?->access_level ?? '-' }}</span></div>
                             <div class="odoo-form-line"><b>Annual Paid Leaves</b><span>@if(array_key_exists('annual_leave_days', $employee->additional_info ?? [])) {{ number_format((float) $employee->additional_info['annual_leave_days'], 2) }} @else Default leave policy @endif</span></div>
                             <div class="odoo-form-line"><b>Basic Salary</b><span>@if(isset($employee->additional_info['basic_salary']) && $employee->additional_info['basic_salary'] !== '') {{ number_format((float) $employee->additional_info['basic_salary'], 2) }} @else - @endif</span></div>
+                            <div class="odoo-form-line">
+                                <b>Password Status</b>
+                                <span>
+                                    @if ($employee->user?->requiresPasswordReset())
+                                        <span class="badge text-bg-warning">Reset Required on Next Login</span>
+                                    @elseif ($employee->user?->password_changed_at)
+                                        Updated {{ $employee->user->password_changed_at->format('d/m/Y H:i') }}
+                                    @else
+                                        Admin Provisioned
+                                    @endif
+                                </span>
+                            </div>
+
+                            <div class="odoo-section-title mt-3">Admin Password Reset</div>
+                            <p class="small text-secondary mb-2">
+                                Set a new temporary password for this employee and share it with them manually. No reset link is emailed; on next login they will be forced to set a new password meeting all requirements.
+                            </p>
+                            <form method="post" action="{{ route('employees.password.reset', $employee) }}" class="row g-2 align-items-end">
+                                @csrf
+                                <div class="col-md-4">
+                                    <label class="form-label small mb-1" for="admin_reset_password">New Temporary Password</label>
+                                    <input id="admin_reset_password" name="password" type="text" class="form-control form-control-sm" minlength="8" autocomplete="new-password" placeholder="Min 8 characters" required>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label small mb-1" for="admin_reset_password_confirmation">Confirm Temporary Password</label>
+                                    <input id="admin_reset_password_confirmation" name="password_confirmation" type="text" class="form-control form-control-sm" minlength="8" autocomplete="new-password" placeholder="Confirm password" required>
+                                </div>
+                                <div class="col-md-4 d-flex gap-2 flex-wrap">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="const chars='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#'; let p='Temp@'; for(let i=0;i<6;i++){p+=chars[Math.floor(Math.random()*chars.length)];} document.getElementById('admin_reset_password').value=p; document.getElementById('admin_reset_password_confirmation').value=p;">Generate</button>
+                                    <button type="submit" class="btn btn-sm btn-primary">Set Temporary Password</button>
+                                </div>
+                            </form>
                         </div>
                         <div class="tab-pane fade" id="documents">
                             <div class="odoo-section-title">Files</div>

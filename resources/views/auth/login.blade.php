@@ -31,6 +31,9 @@
                 <span class="form-check-label">Remember me</span>
             </label>
             <button class="btn btn-primary w-100">Login</button>
+            <div class="text-secondary small text-center mt-3">
+                Forgot your password? Contact your administrator to receive a temporary password.
+            </div>
         </div>
     </form>
 </main>

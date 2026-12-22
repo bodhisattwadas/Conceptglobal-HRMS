@@ -7,6 +7,7 @@ use App\Http\Controllers\AttendanceApp\SpaController;
 use App\Http\Controllers\AttendanceApp\StationController;
 use App\Http\Middleware\EnsureActiveEmployee;
 use App\Http\Middleware\EnsureAttendanceAppEnabled;
+use App\Http\Middleware\EnsurePasswordChanged;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('api/attendance-app/v1')->name('attendance-app.api.')->group(function (): void {
@@ -17,7 +18,7 @@ Route::prefix('api/attendance-app/v1')->name('attendance-app.api.')->group(funct
             ->middleware('throttle:attendance-app-login')
             ->name('login');
 
-        Route::middleware(['auth', EnsureActiveEmployee::class])->group(function (): void {
+        Route::middleware(['auth', EnsureActiveEmployee::class, EnsurePasswordChanged::class, 'access:employee,super_admin'])->group(function (): void {
             Route::get('/profile', [AuthController::class, 'profile'])->name('profile');
             Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
@@ -38,8 +39,8 @@ Route::prefix('api/attendance-app/v1')->name('attendance-app.api.')->group(funct
             Route::get('/attendance/history', [EmployeeCaptureController::class, 'history'])
                 ->name('attendance.history');
 
-            // Station operator & HR admin endpoints (enforced by Policies)
-            Route::middleware('throttle:attendance-app-admin')->group(function (): void {
+            // Admin station, session, capture & summary endpoints
+            Route::middleware(['access:super_admin', 'throttle:attendance-app-admin'])->group(function (): void {
                 Route::get('/stations', [StationController::class, 'index'])->name('stations.index');
                 Route::post('/stations', [StationController::class, 'store'])->name('stations.store');
                 Route::patch('/stations/{station}', [StationController::class, 'update'])
@@ -81,7 +82,7 @@ Route::prefix('api/attendance-app/v1')->name('attendance-app.api.')->group(funct
             });
 
             // High-frequency QR display polling & expiry refresh
-            Route::middleware('throttle:attendance-app-poll')->group(function (): void {
+            Route::middleware(['access:super_admin', 'throttle:attendance-app-poll'])->group(function (): void {
                 Route::get('/sessions/{session}/current-qr', [StationController::class, 'currentQr'])
                     ->whereNumber('session')
                     ->name('sessions.current-qr');

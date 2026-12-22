@@ -171,8 +171,11 @@ class WorkFromHomePolicyTest extends TestCase
             WorkFromHomeDay::where('leave_request_id', $pendingWfh->id)->pluck('status')->all()
         );
 
-        // Unrelated manager or self cannot approve
+        // Non-admin employees (including reporting manager with legacy permissions) cannot approve
         $this->actingAs($env['employeeUser'])
+            ->patch(route('work-from-home.approvals.approve', $pendingWfh))
+            ->assertForbidden();
+        $this->actingAs($env['srManagerUser'])
             ->patch(route('work-from-home.approvals.approve', $pendingWfh))
             ->assertForbidden();
         $this->actingAs($env['otherUser'])
@@ -181,14 +184,14 @@ class WorkFromHomePolicyTest extends TestCase
 
         // Same-day approval on 2026-08-13 is rejected (must be strictly prior to WFH date)
         Carbon::setTestNow(Carbon::create(2026, 8, 13, 8, 0, 0));
-        $this->actingAs($env['srManagerUser'])
+        $this->actingAs($env['hrUser'])
             ->patch(route('work-from-home.approvals.approve', $pendingWfh))
             ->assertSessionHasErrors('status');
         $this->assertSame('to_approve', $pendingWfh->fresh()->status);
 
-        // Prior-day approval on 2026-08-12 succeeds
+        // Prior-day approval by Admin on 2026-08-12 succeeds
         Carbon::setTestNow(Carbon::create(2026, 8, 12, 16, 0, 0));
-        $this->actingAs($env['srManagerUser'])
+        $this->actingAs($env['hrUser'])
             ->patch(route('work-from-home.approvals.approve', $pendingWfh))
             ->assertSessionHas('status', 'Work from home request approved.');
 
@@ -249,8 +252,12 @@ class WorkFromHomePolicyTest extends TestCase
             'description' => '5th day blocked',
         ])->assertSessionHasErrors('from_date');
 
-        // Sr. Manager refuses days 3-4 -> restores monthly quota so employee can re-apply for 2026-08-18, 2026-08-19
+        // Non-admin Sr. Manager gets 403; Admin refuses days 3-4 -> restores monthly quota
         $this->actingAs($env['srManagerUser'])
+            ->patch(route('work-from-home.approvals.refuse', $pending), ['reason' => 'Reschedule'])
+            ->assertForbidden();
+
+        $this->actingAs($env['hrUser'])
             ->patch(route('work-from-home.approvals.refuse', $pending), ['reason' => 'Reschedule'])
             ->assertSessionHas('status', 'Work from home request refused.');
 

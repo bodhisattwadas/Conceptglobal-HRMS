@@ -156,12 +156,10 @@ class AttendanceAppMatrixTest extends TestCase
             'allowed_modes' => ['CHECK_IN'],
         ]);
 
-        // Operator sees only Alpha station, cannot create stations or start Beta station
+        // Employee even with legacy module_permissions is denied all station/session/admin endpoints
         $this->actingAs($operatorUser)
             ->getJson('/api/attendance-app/v1/stations')
-            ->assertOk()
-            ->assertJsonCount(1, 'stations')
-            ->assertJsonPath('stations.0.id', $stationA->id);
+            ->assertForbidden();
 
         $this->actingAs($operatorUser)
             ->postJson('/api/attendance-app/v1/stations', [
@@ -174,31 +172,45 @@ class AttendanceAppMatrixTest extends TestCase
             ->postJson("/api/attendance-app/v1/stations/{$stationB->id}/sessions", ['mode' => 'CHECK_IN'])
             ->assertForbidden();
 
-        // Operator starts Alpha session, cannot security-revoke without attendance.station.revoke
-        $started = $this->actingAs($operatorUser)
+        $this->actingAs($operatorUser)
+            ->getJson('/api/attendance-app/v1/sessions')
+            ->assertForbidden();
+
+        $this->actingAs($operatorUser)
+            ->getJson('/api/attendance-app/v1/admin/summary')
+            ->assertForbidden();
+
+        // Admin (super_admin) can list all stations, start/revoke sessions, view scans feed, and view today summary
+        $admin = User::factory()->create(['access_level' => 'super_admin']);
+
+        $this->actingAs($admin)
+            ->getJson('/api/attendance-app/v1/stations')
+            ->assertOk()
+            ->assertJsonCount(2, 'stations');
+
+        $started = $this->actingAs($admin)
             ->postJson("/api/attendance-app/v1/stations/{$stationA->id}/sessions", ['mode' => 'CHECK_IN'])
             ->assertCreated();
         $sessionId = $started->json('session_id');
 
-        $this->actingAs($operatorUser)
-            ->postJson("/api/attendance-app/v1/sessions/{$sessionId}/revoke")
-            ->assertForbidden();
-
-        // Operator can view session history, scans feed, and today summary scoped to Alpha
-        $this->actingAs($operatorUser)
+        $this->actingAs($admin)
             ->getJson('/api/attendance-app/v1/sessions')
             ->assertOk()
             ->assertJsonCount(1, 'sessions');
 
-        $this->actingAs($operatorUser)
+        $this->actingAs($admin)
             ->getJson("/api/attendance-app/v1/sessions/{$sessionId}/scans")
             ->assertOk()
             ->assertJsonCount(0, 'scans');
 
-        $this->actingAs($operatorUser)
+        $this->actingAs($admin)
             ->getJson('/api/attendance-app/v1/admin/summary')
             ->assertOk()
             ->assertJsonPath('active_sessions', 1);
+
+        $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/sessions/{$sessionId}/revoke")
+            ->assertOk();
     }
 
     public function test_employee_deactivated_after_scan_cancel_expiry_status_recovery_and_hrms_rules(): void

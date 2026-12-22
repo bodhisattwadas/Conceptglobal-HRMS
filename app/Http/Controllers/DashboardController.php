@@ -14,7 +14,13 @@ class DashboardController extends Controller
 {
     public function __invoke(Request $request): View|RedirectResponse
     {
-        if (! $request->user()?->isSuperAdmin()) {
+        $user = $request->user();
+
+        if (! $user?->hasValidAccessLevel()) {
+            abort(403, 'You do not have permission to access this page.');
+        }
+
+        if (! $user->isSuperAdmin()) {
             return redirect()->route('employee.dashboard');
         }
 

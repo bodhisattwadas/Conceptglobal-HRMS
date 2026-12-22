@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AttendanceAppToken;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\DocumentTemplate;
@@ -96,7 +97,7 @@ class EmployeeController extends Controller
             $employeePayload = $data['employee'];
             $this->attachUploads($request, $employeePayload, $employee);
             $employee->update($employeePayload);
-            $this->syncEmployeeUser($employee, $data['access_level'], $data['module_permissions'], $data['login_password'], $request, $auditLogger);
+            $this->syncEmployeeUser($employee, $data['access_level'], [], $data['login_password'], $request, $auditLogger);
             EmployeeWorkInformation::create([
                 ...$data['work'],
                 'employee_id' => $employee->id,
@@ -322,7 +323,6 @@ class EmployeeController extends Controller
         return view('employees.edit', [
             ...$this->formData($employee),
             'employee' => $employee,
-            'modulePermissions' => $employee->user?->module_permissions ?? [],
         ]);
     }
 
@@ -341,7 +341,7 @@ class EmployeeController extends Controller
             $this->attachUploads($request, $employeePayload, $employee);
 
             $employee->update($employeePayload);
-            $this->syncEmployeeUser($employee, $data['access_level'], $data['module_permissions'], $data['login_password'], $request, $auditLogger);
+            $this->syncEmployeeUser($employee, $data['access_level'], [], $data['login_password'], $request, $auditLogger);
             $employee->workInformation()->updateOrCreate(
                 ['employee_id' => $employee->id],
                 $data['work']
@@ -449,6 +449,32 @@ class EmployeeController extends Controller
         ];
     }
 
+    public function resetPassword(Request $request, Employee $employee, AuditLogger $auditLogger): RedirectResponse
+    {
+        $data = $request->validate([
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        DB::transaction(function () use ($employee, $data, $request, $auditLogger): void {
+            $employee->loadMissing('user');
+            $accessLevel = $employee->user?->access_level ?? 'employee';
+
+            $this->syncEmployeeUser(
+                $employee,
+                $accessLevel,
+                [],
+                $data['password'],
+                $request,
+                $auditLogger,
+            );
+        });
+
+        return back()->with(
+            'status',
+            "Temporary password set for {$employee->full_name}. Share it manually with the employee; they will be required to reset it on next login."
+        );
+    }
+
     private function validatedEmployee(Request $request, ?Employee $employee = null): array
     {
         $employeeId = $employee?->id ?? 'NULL';
@@ -524,8 +550,6 @@ class EmployeeController extends Controller
             'annual_leave_days' => ['nullable', 'numeric', 'min:0', 'max:365'],
             'access_level' => ['nullable', 'in:employee,super_admin'],
             'login_password' => ['nullable', 'string', 'min:8', 'confirmed'],
-            'module_permissions' => ['nullable', 'array'],
-            'module_permissions.*' => ['string', 'in:payroll.view,payroll.manage,payroll.approve,wfh.request,wfh.team.view,wfh.approve,wfh.manage,wfh.report,attendance.station.operate,attendance.station.manage,attendance.station.revoke,attendance.captures.view'],
         ]);
 
         $additionalInfo = array_replace($employee?->additional_info ?? [], array_filter([
@@ -597,7 +621,6 @@ class EmployeeController extends Controller
                 'branch' => $data['branch'] ?? null,
             ],
             'access_level' => $data['access_level'] ?? 'employee',
-            'module_permissions' => $data['module_permissions'] ?? [],
             'login_password' => $data['login_password'] ?? null,
         ];
     }
@@ -605,11 +628,12 @@ class EmployeeController extends Controller
     private function syncEmployeeUser(
         Employee $employee,
         string $accessLevel,
-        array $modulePermissions,
+        array $modulePermissions = [],
         ?string $loginPassword = null,
         ?Request $request = null,
         ?AuditLogger $auditLogger = null,
     ): void {
+        $modulePermissions = [];
         $user = $employee->user ?: User::firstOrNew(['email' => $employee->email]);
         $existed = $user->exists;
         $oldAccessLevel = $existed ? $user->access_level : null;
@@ -622,16 +646,45 @@ class EmployeeController extends Controller
             'module_permissions' => $modulePermissions,
         ]);
 
+        $passwordResetByAdmin = false;
         if ($loginPassword) {
             $user->password = Hash::make($loginPassword);
+            $user->forceFill([
+                'must_change_password' => $accessLevel === 'employee',
+            ]);
+            $passwordResetByAdmin = true;
         } elseif (! $user->exists) {
             $user->password = Hash::make(Str::password(24));
+            $user->forceFill([
+                'must_change_password' => false,
+            ]);
+        } elseif ($accessLevel !== 'employee' && $user->must_change_password) {
+            $user->forceFill([
+                'must_change_password' => false,
+            ]);
         }
 
         $user->save();
 
         if ($employee->user_id !== $user->id) {
             $employee->forceFill(['user_id' => $user->id])->save();
+        }
+
+        if ($passwordResetByAdmin && $existed) {
+            $this->revokeUserAccess($user, $request?->hasSession() ? $request->session()->getId() : null);
+        }
+
+        if ($passwordResetByAdmin && $auditLogger) {
+            $auditLogger->log(
+                'employee.password_reset_by_admin',
+                $employee,
+                null,
+                [
+                    'user_id' => $user->id,
+                    'must_change_password' => (bool) $user->must_change_password,
+                ],
+                $request
+            );
         }
 
         $permissionsChanged = ! $existed
@@ -787,7 +840,7 @@ class EmployeeController extends Controller
         return $file->storeAs($folder, $filename, 'local');
     }
 
-    private function revokeUserAccess(?User $user): void
+    private function revokeUserAccess(?User $user, ?string $exceptSessionId = null): void
     {
         if (! $user) {
             return;
@@ -798,10 +851,18 @@ class EmployeeController extends Controller
             'desktop_api_token_last_used_at' => null,
         ])->save();
 
+        if (Schema::hasTable('attendance_app_tokens')) {
+            AttendanceAppToken::query()
+                ->where('user_id', $user->id)
+                ->whereNull('revoked_at')
+                ->update(['revoked_at' => now()]);
+        }
+
         $sessionTable = config('session.table', 'sessions');
         if (Schema::hasTable($sessionTable)) {
             DB::table($sessionTable)
                 ->where('user_id', $user->id)
+                ->when($exceptSessionId !== null, fn ($q) => $q->where('id', '!=', $exceptSessionId))
                 ->delete();
         }
     }

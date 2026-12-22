@@ -62,6 +62,9 @@ class PayrollReimbursementAndDeductionsTest extends TestCase
         ]);
 
         $hrUser = User::factory()->create([
+            'access_level' => 'super_admin',
+        ]);
+        $legacyDelegatedUser = User::factory()->create([
             'access_level' => 'employee',
             'module_permissions' => ['payroll.approve'],
         ]);
@@ -89,9 +92,10 @@ class PayrollReimbursementAndDeductionsTest extends TestCase
         $this->assertStringStartsWith("reimbursements/{$employee->id}/", $reimbursement->document_path);
         Storage::disk('local')->assertExists($reimbursement->document_path);
 
-        // Owner and reporting manager can download; unrelated peer gets 403
+        // Owner and admin can download; non-admin manager, legacy delegated user, and peer get 403
         $this->get(route('payroll.reimbursements.download', $reimbursement))->assertOk();
-        $this->actingAs($managerUser)->get(route('payroll.reimbursements.download', $reimbursement))->assertOk();
+        $this->actingAs($managerUser)->get(route('payroll.reimbursements.download', $reimbursement))->assertForbidden();
+        $this->actingAs($legacyDelegatedUser)->get(route('payroll.reimbursements.download', $reimbursement))->assertForbidden();
         $this->actingAs($otherUser)->get(route('payroll.reimbursements.download', $reimbursement))->assertForbidden();
         $this->actingAs($otherUser)->get(route('payroll.reimbursements.show', $reimbursement))->assertForbidden();
         $this->actingAs($hrUser)->get(route('payroll.reimbursements.download', $reimbursement))->assertOk();
@@ -186,24 +190,24 @@ class PayrollReimbursementAndDeductionsTest extends TestCase
             'status' => 'submitted',
         ]);
 
-        // Employee or unrelated employee cannot approve/refuse/mark-paid
+        // Employees (including non-admin reporting manager) cannot approve/refuse/mark-paid
         $this->actingAs($employeeUser)->post(route('payroll.reimbursements.approve', $first))->assertForbidden();
         $this->actingAs($unrelatedUser)->post(route('payroll.reimbursements.refuse', $second))->assertForbidden();
+        $this->actingAs($managerUser)->post(route('payroll.reimbursements.approve', $first))->assertForbidden();
+        $this->actingAs($managerUser)->post(route('payroll.reimbursements.refuse', $second))->assertForbidden();
+        $this->actingAs($managerUser)->post(route('payroll.reimbursements.mark-paid', $first))->assertForbidden();
 
-        // Reporting manager approves first, refuses second, cannot mark paid
-        $this->actingAs($managerUser)->post(route('payroll.reimbursements.approve', $first))
+        // Admin approves first, refuses second, and marks first as paid
+        $this->actingAs($hrUser)->post(route('payroll.reimbursements.approve', $first))
             ->assertSessionHas('status', 'Reimbursement approved.');
         $this->assertSame('approved', $first->fresh()->status);
 
-        $this->actingAs($managerUser)->post(route('payroll.reimbursements.mark-paid', $first))->assertForbidden();
-
-        $this->actingAs($managerUser)->post(route('payroll.reimbursements.refuse', $second), [
+        $this->actingAs($hrUser)->post(route('payroll.reimbursements.refuse', $second), [
             'refusal_reason' => 'Missing itemized bill',
         ])->assertSessionHas('status', 'Reimbursement refused.');
         $this->assertSame('refused', $second->fresh()->status);
         $this->assertSame('Missing itemized bill', $second->fresh()->refusal_reason);
 
-        // HR marks approved claim as paid
         $this->actingAs($hrUser)->post(route('payroll.reimbursements.mark-paid', $first))
             ->assertSessionHas('status', 'Reimbursement marked as paid.');
         $this->assertSame('paid', $first->fresh()->status);

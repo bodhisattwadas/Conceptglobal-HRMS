@@ -202,15 +202,9 @@
                     <i class="bi bi-clock-history"></i>
                     Timesheets
                 </a>
-            @elseif(auth()->check())
+            @elseif(auth()->user()?->isEmployee() && ! auth()->user()?->requiresPasswordReset())
                 @php
-                    $hasPayrollAdminPermission = auth()->user()?->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']) ?? false;
-                    $isActiveEmployee = (auth()->user()?->isEmployee() ?? false) && (bool) auth()->user()?->employee?->is_active;
-                    $hasWfhPermission = auth()->user()?->hasAnyModulePermission(['wfh.request', 'wfh.team.view', 'wfh.approve', 'wfh.manage', 'wfh.report']) ?? false;
-                    $hasWfhTeamOrAdminPermission = auth()->user()?->hasAnyModulePermission(['wfh.team.view', 'wfh.approve', 'wfh.manage', 'wfh.report']) ?? false;
-                    $wfhHref = (auth()->user()?->hasModulePermission('wfh.request') || ($isActiveEmployee && ! $hasWfhTeamOrAdminPermission))
-                        ? route('work-from-home.my-requests')
-                        : route('work-from-home.requests');
+                    $isActiveEmployee = (bool) auth()->user()?->employee?->is_active;
                 @endphp
                 <a href="{{ route('employee.dashboard') }}" @class(['active' => request()->routeIs('employee.dashboard') || request()->routeIs('employee.profile.*')])>
                     <i class="bi bi-speedometer2"></i>
@@ -232,23 +226,28 @@
                     <i class="bi bi-briefcase"></i>
                     Leave
                 </a>
-                @if($isActiveEmployee || $hasWfhPermission)
-                    <a href="{{ $wfhHref }}" @class(['active' => request()->routeIs('work-from-home.*')])>
+                @if($isActiveEmployee)
+                    <a href="{{ route('work-from-home.my-requests') }}" @class(['active' => request()->routeIs('work-from-home.*')])>
                         <i class="bi bi-house-check"></i>
                         Work From Home
                     </a>
                 @endif
-                <a href="{{ $hasPayrollAdminPermission ? route('payroll.structures.index') : route('payroll.reimbursements.index') }}" @class(['active' => request()->routeIs('payroll.*') || request()->routeIs('loans.*')])>
+                <a href="{{ route('payroll.reimbursements.index') }}" @class(['active' => request()->routeIs('payroll.*') || request()->routeIs('loans.*')])>
                     <i class="bi bi-cash-stack"></i>
                     Payroll
                 </a>
             @endif
-            @auth
-                <a href="{{ route('account.password.edit') }}" @class(['active' => request()->routeIs('account.password.*')])>
+            @if(auth()->user()?->hasValidAccessLevel())
+                @php
+                    $passwordRoute = auth()->user()?->isEmployee()
+                        ? route('employee.password.edit')
+                        : route('account.password.edit');
+                @endphp
+                <a href="{{ $passwordRoute }}" @class(['active' => request()->routeIs('employee.password.*', 'account.password.*')])>
                     <i class="bi bi-key"></i>
                     Change Password
                 </a>
-            @endauth
+            @endif
             <form method="post" action="{{ route('logout') }}" class="mt-2">
                 @csrf
                 <button class="btn btn-link text-start text-white-50 text-decoration-none px-3">
@@ -271,6 +270,10 @@
         <section class="p-4">
             @if (session('status'))
                 <div class="alert alert-success">{{ session('status') }}</div>
+            @endif
+
+            @if (session('warning'))
+                <div class="alert alert-warning">{{ session('warning') }}</div>
             @endif
 
             @if ($errors->any())

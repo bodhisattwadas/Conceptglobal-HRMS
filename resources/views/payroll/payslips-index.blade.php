@@ -3,7 +3,7 @@
 @section('content')
     @php
         $authUser = auth()->user();
-        $canManagePayroll = $authUser && ($authUser->isSuperAdmin() || $authUser->hasModulePermission('payroll.manage'));
+        $canManagePayroll = $authUser && $authUser->isSuperAdmin();
         $filters = $filters ?? [];
         $totals = $totals ?? ['count' => 0, 'gross_earnings' => 0, 'total_deductions' => 0, 'net_pay' => 0];
         $statuses = $statuses ?? ['draft', 'computed', 'approved', 'done'];

@@ -1,6 +1,6 @@
 @php
     $navUser = auth()->user();
-    $isPayrollAdmin = $navUser && ($navUser->isSuperAdmin() || $navUser->hasAnyModulePermission(['payroll.view', 'payroll.manage', 'payroll.approve']));
+    $isPayrollAdmin = $navUser && $navUser->isSuperAdmin();
     $payrollHomeRoute = $isPayrollAdmin ? route('payroll.structures.index') : route('payroll.reimbursements.index');
 @endphp
 

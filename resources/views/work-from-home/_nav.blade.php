@@ -1,12 +1,7 @@
 @php
     $wfhUser = auth()->user();
     $wfhAccess = app(\App\Services\WorkFromHomeAccessService::class);
-    $hasTeamOrAdminWfh = $wfhUser && (
-        $wfhAccess->canManageAll($wfhUser)
-        || $wfhAccess->canApprove($wfhUser)
-        || $wfhAccess->canReport($wfhUser)
-        || $wfhUser->hasModulePermission('wfh.team.view')
-    );
+    $hasTeamOrAdminWfh = $wfhUser && $wfhUser->isSuperAdmin();
     $canRequestWfh = $wfhUser && $wfhAccess->canRequest($wfhUser);
 @endphp
 

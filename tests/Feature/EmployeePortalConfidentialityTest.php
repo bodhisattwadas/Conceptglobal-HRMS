@@ -262,10 +262,10 @@ class EmployeePortalConfidentialityTest extends TestCase
         $this->post(route('work-from-home.requests.withdraw', $wfhDraft))->assertRedirect();
         $this->assertSame('draft', $wfhDraft->fresh()->status);
 
-        // Refused WFH -> markDraft -> destroy
+        // Refused WFH approvals.draft is admin-only -> 403 for employee; employee edits/deletes drafts directly
         $wfhDraft->update(['status' => 'refused']);
-        $this->patch(route('work-from-home.approvals.draft', $wfhDraft))->assertRedirect();
-        $this->assertSame('draft', $wfhDraft->fresh()->status);
+        $this->patch(route('work-from-home.approvals.draft', $wfhDraft))->assertForbidden();
+        $wfhDraft->update(['status' => 'draft']);
 
         $this->delete(route('work-from-home.requests.destroy', $wfhDraft))
             ->assertRedirect(route('work-from-home.my-requests'));

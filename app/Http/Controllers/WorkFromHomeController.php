@@ -358,7 +358,7 @@ class WorkFromHomeController extends Controller
     public function markDraft(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
         $this->authorizeWorkFromHome($leaveRequest);
-        $this->access->authorizeChange($request->user(), $leaveRequest);
+        abort_unless($this->access->canApprove($request->user()), 403);
 
         return $this->transition($request, $leaveRequest, ['refused'], 'draft', 'Work from home request moved to draft.');
     }

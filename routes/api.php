@@ -8,6 +8,7 @@ use App\Http\Controllers\AttendanceApp\StationController;
 use App\Http\Middleware\AuthenticateAttendanceAppToken;
 use App\Http\Middleware\EnsureActiveEmployee;
 use App\Http\Middleware\EnsureAttendanceAppEnabled;
+use App\Http\Middleware\EnsurePasswordChanged;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('desktop')->name('api.desktop.')->group(function (): void {
@@ -34,7 +35,7 @@ Route::prefix('attendance-app/v1/native')->name('api.attendance-app.native.')->g
             ->middleware('throttle:attendance-app-login')
             ->name('login');
 
-        Route::middleware([AuthenticateAttendanceAppToken::class, EnsureActiveEmployee::class])->group(function (): void {
+        Route::middleware([AuthenticateAttendanceAppToken::class, EnsureActiveEmployee::class, EnsurePasswordChanged::class, 'access:employee,super_admin'])->group(function (): void {
             Route::get('/profile', [AttendanceAppAuthController::class, 'profile'])->name('profile');
             Route::post('/logout', [AttendanceAppAuthController::class, 'logout'])->name('logout');
 
@@ -54,7 +55,7 @@ Route::prefix('attendance-app/v1/native')->name('api.attendance-app.native.')->g
             Route::get('/attendance/history', [EmployeeCaptureController::class, 'history'])
                 ->name('attendance.history');
 
-            Route::middleware('throttle:attendance-app-admin')->group(function (): void {
+            Route::middleware(['access:super_admin', 'throttle:attendance-app-admin'])->group(function (): void {
                 Route::get('/stations', [StationController::class, 'index'])->name('stations.index');
                 Route::post('/stations', [StationController::class, 'store'])->name('stations.store');
                 Route::patch('/stations/{station}', [StationController::class, 'update'])
@@ -95,7 +96,7 @@ Route::prefix('attendance-app/v1/native')->name('api.attendance-app.native.')->g
                     ->name('admin.captures.photo');
             });
 
-            Route::middleware('throttle:attendance-app-poll')->group(function (): void {
+            Route::middleware(['access:super_admin', 'throttle:attendance-app-poll'])->group(function (): void {
                 Route::get('/sessions/{session}/current-qr', [StationController::class, 'currentQr'])
                     ->whereNumber('session')
                     ->name('sessions.current-qr');

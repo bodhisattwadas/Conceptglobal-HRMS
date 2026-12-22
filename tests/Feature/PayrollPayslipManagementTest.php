@@ -24,7 +24,7 @@ class PayrollPayslipManagementTest extends TestCase
     private function createUserWithRole(string $role): User
     {
         return match ($role) {
-            'super_admin' => User::factory()->create(['access_level' => 'super_admin']),
+            'super_admin', 'payroll.view', 'payroll.manage', 'payroll.approve' => User::factory()->create(['access_level' => 'super_admin']),
             'employee' => User::factory()->create(['access_level' => 'employee']),
             default => User::factory()->create([
                 'access_level' => 'employee',
@@ -1161,10 +1161,12 @@ class PayrollPayslipManagementTest extends TestCase
 
     public function test_rbac_enforcement_for_employee_payroll_view_manage_and_approve(): void
     {
-        $employeeUser = $this->createUserWithRole('employee');
-        $viewUser = $this->createUserWithRole('payroll.view');
-        $manageUser = $this->createUserWithRole('payroll.manage');
-        $approveUser = $this->createUserWithRole('payroll.approve');
+        $employeeUser = User::factory()->create(['access_level' => 'employee']);
+        $legacyDelegatedEmployee = User::factory()->create([
+            'access_level' => 'employee',
+            'module_permissions' => ['payroll.view', 'payroll.manage', 'payroll.approve'],
+        ]);
+        $adminUser = User::factory()->create(['access_level' => 'super_admin']);
 
         $employee = $this->createEmployee('Rbac', 'Subject', $employeeUser);
         EmployeeWorkInformation::create([
@@ -1226,14 +1228,13 @@ class PayrollPayslipManagementTest extends TestCase
         $this->delete(route('payroll.batches.destroy', $batch))->assertForbidden();
         $this->post(route('payroll.batches.bulk-delete'), [])->assertForbidden();
 
-        // 2. payroll.view can read index/show/download, gets 403 on create/edit/compute/approve/close/delete
-        $this->actingAs($viewUser);
-        $this->get(route('payroll.payslips.index'))->assertOk();
-        $this->get(route('payroll.payslips.show', $computedSlip))->assertOk();
-        $this->get(route('payroll.payslips.download', $computedSlip))->assertOk();
-        $this->get(route('payroll.batches.index'))->assertOk();
-        $this->get(route('payroll.batches.show', $batch))->assertOk();
-
+        // 2. Employee with legacy module_permissions still gets 403 on every admin payslip & batch route
+        $this->actingAs($legacyDelegatedEmployee);
+        $this->get(route('payroll.payslips.index'))->assertForbidden();
+        $this->get(route('payroll.payslips.show', $computedSlip))->assertForbidden();
+        $this->get(route('payroll.payslips.download', $computedSlip))->assertForbidden();
+        $this->get(route('payroll.batches.index'))->assertForbidden();
+        $this->get(route('payroll.batches.show', $batch))->assertForbidden();
         $this->get(route('payroll.payslips.create'))->assertForbidden();
         $this->post(route('payroll.payslips.store'), [])->assertForbidden();
         $this->get(route('payroll.payslips.edit', $computedSlip))->assertForbidden();
@@ -1247,31 +1248,15 @@ class PayrollPayslipManagementTest extends TestCase
         $this->put(route('payroll.batches.update', $batch), [])->assertForbidden();
         $this->delete(route('payroll.batches.destroy', $batch))->assertForbidden();
         $this->post(route('payroll.batches.bulk-delete'), [])->assertForbidden();
+        $this->post(route('payroll.batches.approve', $batch))->assertForbidden();
+        $this->post(route('payroll.batches.close', $batch))->assertForbidden();
 
-        // 3. payroll.manage can create/edit/compute/delete, gets 403 on approve/close
-        $this->actingAs($manageUser);
+        // 3. Admin (super_admin) can manage, compute, approve, and close payslips and batches
+        $this->actingAs($adminUser);
         $this->get(route('payroll.payslips.create'))->assertOk();
         $this->get(route('payroll.payslips.edit', $computedSlip))->assertOk();
         $this->get(route('payroll.batches.edit', $batch))->assertOk();
         $this->post(route('payroll.payslips.compute', $computedSlip))->assertRedirect();
-        $this->post(route('payroll.payslips.approve', $computedSlip))->assertForbidden();
-        $this->post(route('payroll.payslips.close', $approvedSlip))->assertForbidden();
-        $this->post(route('payroll.batches.approve', $batch))->assertForbidden();
-        $this->post(route('payroll.batches.close', $batch))->assertForbidden();
-
-        // 4. payroll.approve can approve/close, gets 403 on create/edit/compute/delete/bulk-delete
-        $this->actingAs($approveUser);
-        $this->get(route('payroll.payslips.create'))->assertForbidden();
-        $this->post(route('payroll.payslips.store'), [])->assertForbidden();
-        $this->get(route('payroll.payslips.edit', $computedSlip))->assertForbidden();
-        $this->put(route('payroll.payslips.update', $computedSlip), [])->assertForbidden();
-        $this->post(route('payroll.payslips.compute', $computedSlip))->assertForbidden();
-        $this->delete(route('payroll.payslips.destroy', $computedSlip))->assertForbidden();
-        $this->post(route('payroll.payslips.bulk-delete'), [])->assertForbidden();
-        $this->get(route('payroll.batches.edit', $batch))->assertForbidden();
-        $this->put(route('payroll.batches.update', $batch), [])->assertForbidden();
-        $this->delete(route('payroll.batches.destroy', $batch))->assertForbidden();
-        $this->post(route('payroll.batches.bulk-delete'), [])->assertForbidden();
 
         $this->post(route('payroll.payslips.approve', $computedSlip))->assertRedirect();
         $this->assertSame('approved', $computedSlip->fresh()->status);
