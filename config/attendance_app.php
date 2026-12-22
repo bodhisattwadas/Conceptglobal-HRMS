@@ -41,7 +41,7 @@ return [
     | QR & Session Timings (Server Clock Authoritative)
     |--------------------------------------------------------------------------
     */
-    'qr_ttl_seconds' => max(5, min(120, (int) env('ATTENDANCE_APP_QR_TTL_SECONDS', 20))),
+    'qr_ttl_seconds' => max(5, min(3600, (int) env('ATTENDANCE_APP_QR_TTL_SECONDS', 20))),
     'poll_interval_ms' => max(1000, min(5000, (int) env('ATTENDANCE_APP_POLL_INTERVAL_MS', 1000))),
     'capture_grant_ttl_seconds' => max(15, min(300, (int) env('ATTENDANCE_APP_CAPTURE_GRANT_TTL_SECONDS', 60))),
     'session_idle_timeout_minutes' => max(1, min(240, (int) env('ATTENDANCE_APP_SESSION_IDLE_TIMEOUT_MINUTES', 15))),

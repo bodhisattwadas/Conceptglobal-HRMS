@@ -123,17 +123,9 @@
             </router-link>
           </div>
 
-          <div v-if="qrDataUrl && connected && !sessionEnded" class="mt-4 w-60 sm:w-72 space-y-1.5 text-center">
-            <div class="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
-              <div
-                class="h-full bg-[#9e74c7] transition-all duration-300"
-                :style="{ width: `${progressPercent}%` }"
-              ></div>
-            </div>
-            <p class="text-xs text-slate-400">
-              Scan with your phone &middot; Rotates in <strong>{{ secondsRemaining }}s</strong>
-            </p>
-          </div>
+          <p v-if="qrDataUrl && connected && !sessionEnded" class="mt-4 text-xs text-slate-400 text-center">
+            Scan with your phone to mark attendance
+          </p>
         </div>
 
         <!-- Always-Mounted Station Front Camera Preview (expands automatically on scan) -->
@@ -271,8 +263,6 @@ const connected = ref(false);
 const sessionEnded = ref(false);
 const stopping = ref(false);
 const statusMessage = ref('Loading active QR code...');
-const secondsRemaining = ref(0);
-const ttlSeconds = ref(20);
 const counts = reactive({
   accepted_scans: 0,
   awaiting_capture: 0,
@@ -288,12 +278,9 @@ const captureError = ref('');
 const recordedFlash = ref(null);
 
 let stationStream = null;
-let expiresAtMs = 0;
-let serverOffsetMs = 0;
 let pollIntervalMs = 1000;
 let pollTimeout = null;
 let summaryTimeout = null;
-let countdownTimer = null;
 let autoCaptureTimer = null;
 let flashTimeout = null;
 let activeController = null;
@@ -302,11 +289,6 @@ let lastRenderedPayload = '';
 let failureStreak = 0;
 let destroyed = false;
 let activeCaptureRequestId = '';
-
-const progressPercent = computed(() => {
-  if (ttlSeconds.value <= 0) return 0;
-  return Math.max(0, Math.min(100, Math.round((secondsRemaining.value / ttlSeconds.value) * 100)));
-});
 
 function clearDisplayedQr(message) {
   qrDataUrl.value = '';
@@ -467,10 +449,6 @@ function stopTimers() {
     window.clearTimeout(summaryTimeout);
     summaryTimeout = null;
   }
-  if (countdownTimer) {
-    window.clearInterval(countdownTimer);
-    countdownTimer = null;
-  }
   if (flashTimeout) {
     window.clearTimeout(flashTimeout);
     flashTimeout = null;
@@ -479,15 +457,6 @@ function stopTimers() {
     activeController.abort();
     activeController = null;
   }
-}
-
-function updateCountdown() {
-  if (!expiresAtMs || sessionEnded.value) {
-    secondsRemaining.value = 0;
-    return;
-  }
-  const serverNow = Date.now() + serverOffsetMs;
-  secondsRemaining.value = Math.max(0, Math.ceil((expiresAtMs - serverNow) / 1000));
 }
 
 async function renderQrPayload(payload) {
@@ -517,22 +486,8 @@ async function applyQrResponse(res, generation) {
   sequence.value = Number(res.sequence || 0);
   pollIntervalMs = Math.max(1000, Number(res.poll_interval_ms || 1000));
 
-  if (res.server_time) {
-    const srv = Date.parse(res.server_time);
-    if (!Number.isNaN(srv)) {
-      serverOffsetMs = srv - Date.now();
-    }
-  }
-  if (res.expires_at) {
-    const exp = Date.parse(res.expires_at);
-    if (!Number.isNaN(exp)) {
-      expiresAtMs = exp;
-    }
-  }
-
   connected.value = true;
   failureStreak = 0;
-  updateCountdown();
   await renderQrPayload(res.qr_payload);
 
   // Trigger hands-free station capture if an employee just scanned
@@ -658,7 +613,6 @@ function handleVisibilityChange() {
     stopStationCamera();
   } else if (!sessionEnded.value) {
     statusMessage.value = 'Revalidating station session...';
-    countdownTimer = window.setInterval(updateCountdown, 500);
     startStationCamera();
     pollOnce();
     pollSummary();
@@ -666,9 +620,7 @@ function handleVisibilityChange() {
 }
 
 onMounted(() => {
-  ttlSeconds.value = Number(authState.profile?.config?.qr_ttl_seconds || 20);
   document.addEventListener('visibilitychange', handleVisibilityChange);
-  countdownTimer = window.setInterval(updateCountdown, 500);
   startStationCamera();
   pollOnce();
   pollSummary();
