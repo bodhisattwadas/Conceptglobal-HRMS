@@ -110,6 +110,9 @@
             @if (config('attendance_app.enabled', false))
                 <th>Captures</th>
             @endif
+            @if ($isSuperAdmin)
+                <th class="text-end">Action</th>
+            @endif
         </tr>
         </thead>
         <tbody>
@@ -155,10 +158,24 @@
                         @endif
                     </td>
                 @endif
+                @if ($isSuperAdmin)
+                    <td class="text-end">
+                        <form method="post"
+                              action="{{ route('attendance.records.destroy', $record) }}"
+                              onsubmit="return confirm('Delete this attendance record (and any linked capture photos)?');">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Delete</button>
+                        </form>
+                    </td>
+                @endif
             </tr>
         @empty
+            @php
+                $emptyColspan = 8 + (config('attendance_app.enabled', false) ? 1 : 0) + ($isSuperAdmin ? 1 : 0);
+            @endphp
             <tr>
-                <td colspan="{{ config('attendance_app.enabled', false) ? 9 : 8 }}" class="text-center text-secondary py-3">No attendance records found.</td>
+                <td colspan="{{ $emptyColspan }}" class="text-center text-secondary py-3">No attendance records found.</td>
             </tr>
         @endforelse
         </tbody>

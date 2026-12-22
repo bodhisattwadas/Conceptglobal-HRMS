@@ -261,6 +261,23 @@ class AttendanceController extends Controller
         return back()->with('status', "Attendance recorded for {$employee->full_name}: {$statusLabel}.");
     }
 
+    public function destroyRecord(Request $request, AttendanceRecord $record): RedirectResponse
+    {
+        $user = $request->user();
+        if (! $user?->isSuperAdmin()) {
+            abort(403);
+        }
+
+        $record->loadMissing('employee');
+        $label = $record->employee?->full_name
+            ? "{$record->employee->full_name} ({$record->attendance_date?->format('d/m/Y')})"
+            : "#{$record->id}";
+
+        $this->attendanceWriter->deleteRecord($record, $user, $request);
+
+        return back()->with('status', "Attendance record deleted for {$label}.");
+    }
+
     public function device(Request $request, AttendanceDevice $device): View
     {
         if (! $request->user()?->isSuperAdmin()) {

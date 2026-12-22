@@ -39,6 +39,7 @@
             <th class="py-2.5 px-4">In / Out</th>
             <th class="py-2.5 px-4">Status</th>
             <th class="py-2.5 px-4">Photos</th>
+            <th v-if="isSuperAdmin" class="py-2.5 px-4 text-right">Action</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
@@ -75,6 +76,16 @@
                 </button>
                 <span v-if="!rec.captures?.length" class="text-xs text-slate-400">—</span>
               </div>
+            </td>
+            <td v-if="isSuperAdmin" class="py-3 px-4 whitespace-nowrap text-right">
+              <button
+                type="button"
+                :disabled="deletingId === rec.id"
+                @click="deleteRecord(rec)"
+                class="text-xs px-2.5 py-1 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 disabled:opacity-40 cursor-pointer"
+              >
+                {{ deletingId === rec.id ? 'Deleting...' : 'Delete' }}
+              </button>
             </td>
           </tr>
         </tbody>
@@ -132,8 +143,9 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { apiRequest } from '../api/client';
+import { authState } from '../state/auth';
 
 const now = new Date();
 const month = ref(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
@@ -143,6 +155,9 @@ const errorMessage = ref('');
 const records = ref([]);
 const meta = ref({ current_page: 1, last_page: 1, total: 0 });
 const modalPhoto = ref(null);
+const deletingId = ref(null);
+
+const isSuperAdmin = computed(() => authState.profile?.user?.access_level === 'super_admin');
 
 async function loadPage(page = 1) {
   loading.value = true;
@@ -195,6 +210,24 @@ function closePhoto() {
     URL.revokeObjectURL(modalPhoto.value.blobUrl);
   }
   modalPhoto.value = null;
+}
+
+async function deleteRecord(rec) {
+  const name = rec.employee?.name || 'this employee';
+  if (!window.confirm(`Delete attendance record for ${name} on ${rec.business_date} (including any captured photos)?`)) {
+    return;
+  }
+
+  deletingId.value = rec.id;
+  errorMessage.value = '';
+  try {
+    await apiRequest(`/admin/attendance/${rec.id}`, { method: 'DELETE' });
+    await loadPage(meta.value.current_page || 1);
+  } catch (err) {
+    errorMessage.value = err?.message || 'Unable to delete attendance record.';
+  } finally {
+    deletingId.value = null;
+  }
 }
 
 onMounted(() => loadPage(1));

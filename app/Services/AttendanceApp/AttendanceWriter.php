@@ -3,18 +3,27 @@
 namespace App\Services\AttendanceApp;
 
 use App\Exceptions\AttendanceAppException;
+use App\Models\AttendanceCapture;
+use App\Models\AttendanceCaptureSession;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceStation;
 use App\Models\Employee;
+use App\Models\User;
+use App\Services\AbsenceDeductionService;
+use App\Services\AuditLogger;
 use App\Services\LateArrivalService;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class AttendanceWriter
 {
     public function __construct(
         private readonly LateArrivalService $lateArrival,
+        private readonly AbsenceDeductionService $absenceDeduction,
+        private readonly CaptureStorageService $captureStorage,
+        private readonly AuditLogger $audit,
     ) {}
 
     /**
@@ -213,5 +222,74 @@ class AttendanceWriter
                 'message' => $message,
             ];
         });
+    }
+
+    /**
+     * Safely delete an attendance record (Super Admin only), removing linked capture records/files,
+     * preserving audit history, and reconciling monthly late-arrival penalties.
+     */
+    public function deleteRecord(AttendanceRecord $record, User $actor, ?Request $request = null): void
+    {
+        $filesToDelete = [];
+
+        DB::transaction(function () use ($record, $actor, $request, &$filesToDelete): void {
+            /** @var AttendanceRecord $locked */
+            $locked = AttendanceRecord::query()
+                ->with(['employee.workInformation', 'captures'])
+                ->whereKey($record->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $employee = $locked->employee;
+            $timezone = $employee
+                ? $this->lateArrival->resolveTimezone($employee)
+                : (string) config('app.timezone', 'Asia/Kolkata');
+            $billingMonth = ($locked->check_in_at ?? $locked->attendance_date)
+                ?->copy()
+                ->timezone($timezone)
+                ->format('Y-m');
+
+            $deletedCapturesCount = 0;
+            foreach ($locked->captures as $capture) {
+                /** @var AttendanceCapture $capture */
+                if ($capture->purged_at === null && is_string($capture->storage_key) && $capture->storage_key !== '') {
+                    $filesToDelete[] = [
+                        'disk' => $capture->storage_disk,
+                        'key' => $capture->storage_key,
+                    ];
+                }
+                $capture->delete();
+                $deletedCapturesCount++;
+            }
+
+            AttendanceCaptureSession::query()
+                ->where('attendance_record_id', $locked->id)
+                ->update(['attendance_record_id' => null]);
+
+            $snapshot = [
+                'attendance_record_id' => $locked->id,
+                'employee_id' => $locked->employee_id,
+                'attendance_date' => $locked->attendance_date?->toDateString(),
+                'check_in_at' => $locked->check_in_at?->toIso8601String(),
+                'check_out_at' => $locked->check_out_at?->toIso8601String(),
+                'source' => $locked->source,
+                'status' => $locked->status,
+                'deleted_captures_count' => $deletedCapturesCount,
+                'deleted_by_user_id' => $actor->id,
+            ];
+
+            $locked->delete();
+
+            if ($employee !== null && is_string($billingMonth) && $billingMonth !== '') {
+                $this->absenceDeduction->syncLateArrivalPenaltiesForMonth($employee, $billingMonth);
+            }
+
+            $this->audit->log('attendance.record.deleted', 'attendance_record', $snapshot, null, $request);
+        }, 3);
+
+        // Delete private capture files only AFTER DB transaction commits cleanly.
+        foreach ($filesToDelete as $file) {
+            $this->captureStorage->deleteSafely($file['disk'], $file['key']);
+        }
     }
 }

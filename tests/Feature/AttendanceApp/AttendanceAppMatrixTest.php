@@ -3,6 +3,7 @@
 namespace Tests\Feature\AttendanceApp;
 
 use App\Models\AttendanceAppToken;
+use App\Models\AttendanceCapture;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceSession;
 use App\Models\AttendanceStation;
@@ -492,6 +493,41 @@ class AttendanceAppMatrixTest extends TestCase
             ->assertOk()
             ->assertJsonPath('status', 'completed')
             ->assertJsonPath('receipt.attendance_record_id', $stationSubmit->json('receipt.attendance_record_id'));
+
+        $recordId = (int) $stationSubmit->json('receipt.attendance_record_id');
+        $capture = AttendanceCapture::where('attendance_record_id', $recordId)->firstOrFail();
+        Storage::disk('local')->assertExists($capture->storage_key);
+
+        // Employee cannot delete attendance record via API or Web
+        $this->actingAs($empUser)
+            ->deleteJson("/api/attendance-app/v1/admin/attendance/{$recordId}")
+            ->assertForbidden();
+        $this->actingAs($empUser)
+            ->delete(route('attendance.records.destroy', $recordId))
+            ->assertForbidden();
+
+        // Super Admin deletes record via API -> cleans linked capture row + private JPEG file cleanly
+        $this->actingAs($admin)
+            ->deleteJson("/api/attendance-app/v1/admin/attendance/{$recordId}")
+            ->assertOk()
+            ->assertJsonPath('deleted_id', $recordId);
+
+        $this->assertDatabaseMissing('attendance_records', ['id' => $recordId]);
+        $this->assertDatabaseMissing('attendance_captures', ['id' => $capture->id]);
+        Storage::disk('local')->assertMissing($capture->storage_key);
+
+        // Super Admin can also delete via HRMS web route
+        $manualRecord = AttendanceRecord::create([
+            'employee_id' => $empUser->employee->id,
+            'attendance_date' => '2026-08-20',
+            'check_in_at' => '2026-08-20 09:30:00',
+            'source' => 'manual',
+            'status' => 'open',
+        ]);
+        $this->actingAs($admin)
+            ->delete(route('attendance.records.destroy', $manualRecord))
+            ->assertSessionHas('status');
+        $this->assertDatabaseMissing('attendance_records', ['id' => $manualRecord->id]);
     }
 
     private function fakeJpeg(): UploadedFile

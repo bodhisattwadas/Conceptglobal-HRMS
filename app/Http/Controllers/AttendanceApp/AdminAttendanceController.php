@@ -5,6 +5,7 @@ namespace App\Http\Controllers\AttendanceApp;
 use App\Models\AttendanceCapture;
 use App\Models\AttendanceRecord;
 use App\Services\AttendanceApp\AttendanceReadService;
+use App\Services\AttendanceApp\AttendanceWriter;
 use App\Services\AttendanceApp\CaptureStorageService;
 use App\Services\AuditLogger;
 use App\Services\LateArrivalService;
@@ -17,6 +18,7 @@ class AdminAttendanceController extends BaseAttendanceApiController
 {
     public function __construct(
         private readonly AttendanceReadService $readService,
+        private readonly AttendanceWriter $attendanceWriter,
         private readonly CaptureStorageService $storage,
         private readonly LateArrivalService $lateArrival,
         private readonly AuditLogger $audit,
@@ -100,5 +102,21 @@ class AdminAttendanceController extends BaseAttendanceApiController
         }
 
         return $this->storage->streamPrivateResponse($capture);
+    }
+
+    public function destroy(Request $request, AttendanceRecord $record): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->isSuperAdmin()) {
+            return $this->errorResponse($request, 'NOT_AUTHORIZED', 'Super Admin permission is required to delete attendance records.', 403);
+        }
+
+        $recordId = $record->id;
+        $this->attendanceWriter->deleteRecord($record, $user, $request);
+
+        return $this->jsonNoStore([
+            'message' => 'Attendance record deleted.',
+            'deleted_id' => $recordId,
+        ]);
     }
 }
