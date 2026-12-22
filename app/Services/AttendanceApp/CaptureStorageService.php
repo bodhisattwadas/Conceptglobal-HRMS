@@ -188,7 +188,13 @@ class CaptureStorageService
         $quality = (int) config('attendance_app.photo.jpeg_quality', 82);
 
         if (extension_loaded('imagick') && class_exists(\Imagick::class)) {
-            return $this->reencodeWithImagick($path, $targetEdge, $quality);
+            try {
+                return $this->reencodeWithImagick($path, $targetEdge, $quality);
+            } catch (AttendanceAppException $e) {
+                if (! extension_loaded('gd')) {
+                    throw $e;
+                }
+            }
         }
 
         if (extension_loaded('gd')) {
@@ -208,8 +214,14 @@ class CaptureStorageService
     private function reencodeWithImagick(string $path, int $targetEdge, int $quality): array
     {
         try {
+            $rawBytes = @file_get_contents($path);
+            if (! is_string($rawBytes) || $rawBytes === '') {
+                throw new AttendanceAppException('PHOTO_INVALID', 'Unable to read uploaded photo.', 422);
+            }
+
             $imagick = new \Imagick;
-            $imagick->readImage($path.'[0]');
+            $imagick->readImageBlob($rawBytes);
+            $imagick->setIteratorIndex(0);
 
             if (method_exists($imagick, 'autoOrient')) {
                 $imagick->autoOrient();

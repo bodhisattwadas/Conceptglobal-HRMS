@@ -307,6 +307,7 @@ let lastRenderedPayload = '';
 let failureStreak = 0;
 let destroyed = false;
 let activeCaptureRequestId = '';
+const handledScanIds = new Set();
 
 function clearDisplayedQr(message) {
   qrDataUrl.value = '';
@@ -379,7 +380,8 @@ function beginAutoCountdown() {
 }
 
 function engagePendingCapture(pending) {
-  if (!pending) return;
+  if (!pending || !pending.scan_id) return;
+  if (handledScanIds.has(pending.scan_id)) return;
   if (activeCapture.value?.scan_id === pending.scan_id) return;
 
   activeCapture.value = pending;
@@ -399,6 +401,7 @@ async function snapAndSubmitStationPhoto() {
   }
 
   stopAutoCaptureTimer();
+  autoCountdown.value = 0;
   uploadingPhoto.value = true;
   captureError.value = '';
 
@@ -418,6 +421,7 @@ async function snapAndSubmitStationPhoto() {
       requestId: activeCaptureRequestId,
     });
 
+    handledScanIds.add(targetScanId);
     activeCapture.value = null;
     autoCountdown.value = 0;
     recordedFlash.value = {
@@ -432,14 +436,18 @@ async function snapAndSubmitStationPhoto() {
       recordedFlash.value = null;
     }, 2500);
   } catch (err) {
-    // If expired/cancelled/duplicate on server, release the capture overlay so kiosk recovers cleanly
-    if (err?.status === 410 || err?.status === 404 || err?.status === 409) {
+    // Only release automatically if truly expired/revoked on server; mark handled so it never loops
+    if (err?.status === 410) {
+      handledScanIds.add(targetScanId);
       activeCapture.value = null;
       autoCountdown.value = 0;
       captureError.value = '';
       return;
     }
-    captureError.value = err?.message || 'Could not upload photo. Tap Capture Now to retry or Cancel.';
+
+    // Pause in manual mode (never auto-loop!) and display exact status/message for troubleshooting
+    const statusLabel = err?.status ? ` (${err.status})` : '';
+    captureError.value = `Capture upload failed${statusLabel}: ${err?.message || 'Unknown error'}. Tap Capture Now to retry or Cancel.`;
   } finally {
     uploadingPhoto.value = false;
   }
@@ -448,6 +456,9 @@ async function snapAndSubmitStationPhoto() {
 async function cancelPendingCapture() {
   stopAutoCaptureTimer();
   const scanId = activeCapture.value?.scan_id;
+  if (scanId) {
+    handledScanIds.add(scanId);
+  }
   activeCapture.value = null;
   autoCountdown.value = 0;
   captureError.value = '';
@@ -508,14 +519,15 @@ async function applyQrResponse(res, generation) {
   failureStreak = 0;
   await renderQrPayload(res.qr_payload);
 
-  // Trigger hands-free station capture if an employee just scanned
-  if (!recordedFlash.value && res.pending_capture) {
+  // Trigger hands-free station capture if an employee just scanned (never re-trigger handled scans or while paused on error)
+  if (!recordedFlash.value && !activeCapture.value && res.pending_capture && !handledScanIds.has(res.pending_capture.scan_id)) {
     engagePendingCapture(res.pending_capture);
   } else if (!res.pending_capture && activeCapture.value && !uploadingPhoto.value) {
     // Employee cancelled or expired on server
     stopAutoCaptureTimer();
     activeCapture.value = null;
     autoCountdown.value = 0;
+    captureError.value = '';
   }
 }
 
