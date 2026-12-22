@@ -1,7 +1,17 @@
 <template>
-  <div class="min-h-screen bg-slate-950 text-white flex flex-col justify-between p-4 sm:p-6 select-none">
-    <!-- Top Kiosk Header -->
-    <div class="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
+  <div class="min-h-screen bg-slate-950 text-white flex flex-col justify-between p-4 sm:p-6 select-none relative">
+    <!-- Subtle Exit Full Screen button shown only while in fullscreen -->
+    <button
+      v-if="isFullScreen"
+      type="button"
+      @click="toggleFullScreen"
+      class="fixed top-4 right-4 z-30 rounded-xl bg-white/10 hover:bg-white/25 text-white/80 hover:text-white text-xs font-semibold px-3.5 py-2 backdrop-blur transition cursor-pointer"
+    >
+      Exit Full Screen
+    </button>
+
+    <!-- Top Kiosk Header (hidden in Full Screen mode) -->
+    <div v-if="!isFullScreen" class="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
       <div>
         <div class="flex flex-wrap items-center gap-2">
           <span
@@ -29,6 +39,13 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          @click="toggleFullScreen"
+          class="rounded-xl bg-[#7e57a3] hover:bg-[#6d4894] text-white text-xs font-semibold px-3.5 py-2.5 cursor-pointer"
+        >
+          Full Screen
+        </button>
         <button
           v-if="cameras.length > 1"
           type="button"
@@ -205,8 +222,8 @@
       </div>
     </div>
 
-    <!-- Separated Live Counts -->
-    <div class="max-w-3xl w-full mx-auto">
+    <!-- Separated Live Counts (hidden in Full Screen mode) -->
+    <div v-if="!isFullScreen" class="max-w-3xl w-full mx-auto">
       <div class="grid grid-cols-4 gap-2 sm:gap-3 text-center">
         <div class="rounded-xl bg-slate-900 border border-slate-800 p-3">
           <div class="text-xl font-bold text-white">{{ counts.accepted_scans }}</div>
@@ -249,6 +266,7 @@ const sessionId = computed(() => route.params.sessionId);
 const canRevoke = computed(() => Boolean(authState.profile?.capabilities?.can_revoke_sessions));
 
 const stationVideoRef = ref(null);
+const isFullScreen = ref(false);
 const cameraReady = ref(false);
 const cameraError = ref('');
 const cameras = ref([]);
@@ -619,8 +637,31 @@ function handleVisibilityChange() {
   }
 }
 
+function syncFullScreenState() {
+  isFullScreen.value = Boolean(document.fullscreenElement);
+}
+
+async function toggleFullScreen() {
+  if (!document.documentElement?.requestFullscreen) {
+    isFullScreen.value = !isFullScreen.value;
+    return;
+  }
+
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen();
+    } else {
+      await document.exitFullscreen();
+    }
+  } catch {
+    isFullScreen.value = !isFullScreen.value;
+  }
+}
+
 onMounted(() => {
   document.addEventListener('visibilitychange', handleVisibilityChange);
+  document.addEventListener('fullscreenchange', syncFullScreenState);
+  syncFullScreenState();
   startStationCamera();
   pollOnce();
   pollSummary();
@@ -629,6 +670,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   destroyed = true;
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  document.removeEventListener('fullscreenchange', syncFullScreenState);
   stopTimers();
   stopStationCamera();
   clearDisplayedQr('');
