@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AttendanceApp\SpaController;
 use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\Auth\PasswordController;
 use App\Http\Controllers\Auth\SessionController;
@@ -19,7 +20,21 @@ use App\Http\Controllers\ProjectTaskController;
 use App\Http\Controllers\TimesheetController;
 use App\Http\Controllers\WorkFromHomeController;
 use App\Http\Middleware\EnsureActiveEmployee;
+use App\Http\Middleware\EnsureAttendanceAppEnabled;
 use Illuminate\Support\Facades\Route;
+
+// Register dedicated QR Attendance subdomain routes FIRST so "/" on that host serves the PWA instead of the main HRMS dashboard.
+$attendanceSubdomain = config('attendance_app.subdomain');
+if (is_string($attendanceSubdomain) && $attendanceSubdomain !== '') {
+    Route::domain($attendanceSubdomain)
+        ->middleware([EnsureAttendanceAppEnabled::class])
+        ->group(function (): void {
+            Route::get('/', SpaController::class)->name('attendance-app.subdomain.spa');
+            Route::get('/{any}', SpaController::class)
+                ->where('any', '^(?!api/|attendance-app/|assets/|icons/|manifest\.webmanifest|sw\.js).*$')
+                ->name('attendance-app.subdomain.fallback');
+        });
+}
 
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [SessionController::class, 'create'])->name('login');

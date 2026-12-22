@@ -91,15 +91,3 @@ if ($pathPrefix !== '') {
             ->name('attendance-app.spa.fallback');
     });
 }
-
-$subdomain = config('attendance_app.subdomain');
-if (is_string($subdomain) && $subdomain !== '') {
-    Route::domain($subdomain)
-        ->middleware([EnsureAttendanceAppEnabled::class])
-        ->group(function (): void {
-            Route::get('/', SpaController::class)->name('attendance-app.subdomain.spa');
-            Route::get('/{any}', SpaController::class)
-                ->where('any', '^(?!api/|attendance-app/|assets/|icons/|manifest\.webmanifest|sw\.js).*$')
-                ->name('attendance-app.subdomain.fallback');
-        });
-}
