@@ -416,6 +416,43 @@ class AttendanceAppMatrixTest extends TestCase
             ->assertJsonPath('error.code', 'SESSION_STOPPED');
     }
 
+    public function test_super_admin_can_create_station_without_preexisting_company_and_single_company_employee_can_scan(): void
+    {
+        $admin = User::factory()->create(['access_level' => 'super_admin']);
+        $empUser = User::factory()->create(['access_level' => 'employee']);
+        Employee::create([
+            'user_id' => $empUser->id,
+            'first_name' => 'Solo',
+            'last_name' => 'Staff',
+            'email' => 'solo@example.test',
+            'is_active' => true,
+        ]);
+
+        // Zero companies exist -> creating a station auto-provisions the primary company
+        $created = $this->actingAs($admin)
+            ->postJson('/api/attendance-app/v1/stations', [
+                'name' => 'Main Gate',
+                'location_label' => 'Main Gate',
+            ])
+            ->assertCreated();
+
+        $stationId = $created->json('station.id');
+        $this->assertDatabaseCount('companies', 1);
+
+        $session = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/stations/{$stationId}/sessions", ['mode' => 'CHECK_IN'])
+            ->assertCreated();
+
+        // Employee without explicit company_id can scan when HRMS has only 1 company
+        $this->actingAs($empUser)
+            ->postJson('/api/attendance-app/v1/scan', [
+                'qr_payload' => $session->json('qr_payload'),
+                'request_id' => (string) Str::uuid(),
+            ])
+            ->assertOk()
+            ->assertJsonPath('status', 'capture_required');
+    }
+
     private function fakeJpeg(): UploadedFile
     {
         $img = imagecreatetruecolor(400, 400);

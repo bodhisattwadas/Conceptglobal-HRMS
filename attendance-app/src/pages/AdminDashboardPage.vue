@@ -227,14 +227,18 @@ async function createStation() {
   creating.value = true;
   errorMessage.value = '';
   try {
+    const payload = {
+      name: newStation.name,
+      code: newStation.code || null,
+      location_label: newStation.location_label || null,
+    };
+    if (newStation.company_id) {
+      payload.company_id = Number(newStation.company_id);
+    }
+
     await apiRequest('/stations', {
       method: 'POST',
-      body: {
-        company_id: Number(newStation.company_id),
-        name: newStation.name,
-        code: newStation.code || null,
-        location_label: newStation.location_label || null,
-      },
+      body: payload,
     });
     newStation.name = '';
     newStation.code = '';

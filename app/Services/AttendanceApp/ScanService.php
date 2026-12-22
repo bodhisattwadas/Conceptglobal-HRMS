@@ -7,6 +7,7 @@ use App\Models\AttendanceCaptureSession;
 use App\Models\AttendanceQrToken;
 use App\Models\AttendanceSession;
 use App\Models\AttendanceStation;
+use App\Models\Company;
 use App\Models\Employee;
 use App\Models\User;
 use App\Services\AuditLogger;
@@ -146,10 +147,18 @@ class ScanService
             }
 
             $employeeCompanyId = $lockedEmployee->workInformation?->company_id;
-            if ($employeeCompanyId === null || (int) $employeeCompanyId !== (int) $lockedStation->company_id) {
+            if ($employeeCompanyId !== null) {
+                if ((int) $employeeCompanyId !== (int) $lockedStation->company_id) {
+                    throw new AttendanceAppException(
+                        'STATION_NOT_ALLOWED',
+                        'You are not assigned to this station\'s company.',
+                        403
+                    );
+                }
+            } elseif (Company::query()->count() > 1) {
                 throw new AttendanceAppException(
                     'STATION_NOT_ALLOWED',
-                    'You are not assigned to this station\'s company.',
+                    'Your employee profile must be assigned to a company before scanning this station.',
                     403
                 );
             }

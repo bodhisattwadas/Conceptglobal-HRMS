@@ -73,7 +73,7 @@ class StationController extends BaseAttendanceApiController
                 ];
             })->values()->all(),
             'companies' => $user->isSuperAdmin()
-                ? Company::query()->where('is_active', true)->orderBy('name')->get(['id', 'name'])
+                ? Company::query()->orderByDesc('is_active')->orderBy('name')->get(['id', 'name'])
                 : [],
         ]);
     }
@@ -86,31 +86,57 @@ class StationController extends BaseAttendanceApiController
         }
 
         $validated = $request->validate([
-            'company_id' => ['required', 'integer', 'exists:companies,id'],
+            'company_id' => ['nullable', 'integer', 'exists:companies,id'],
             'name' => ['required', 'string', 'max:120'],
-            'code' => [
-                'nullable',
-                'string',
-                'max:40',
-                Rule::unique('attendance_stations', 'code')->where('company_id', $request->integer('company_id')),
-            ],
+            'code' => ['nullable', 'string', 'max:40'],
             'location_label' => ['nullable', 'string', 'max:160'],
             'is_active' => ['nullable', 'boolean'],
             'allowed_modes' => ['nullable', 'array', 'min:1'],
             'allowed_modes.*' => ['string', Rule::in(AttendanceStation::VALID_MODES)],
         ]);
 
+        $resolvedCompanyId = isset($validated['company_id']) && (int) $validated['company_id'] > 0
+            ? (int) $validated['company_id']
+            : null;
+
         if (! $user->isSuperAdmin()) {
             $userCompanyId = $user->employee?->workInformation?->company_id;
-            if ($userCompanyId === null || (int) $userCompanyId !== (int) $validated['company_id']) {
+            if ($userCompanyId === null) {
+                return $this->errorResponse($request, 'NOT_AUTHORIZED', 'Your employee profile has no company assigned.', 403);
+            }
+            if ($resolvedCompanyId !== null && $resolvedCompanyId !== (int) $userCompanyId) {
                 return $this->errorResponse($request, 'NOT_AUTHORIZED', 'Cannot create stations for another company.', 403);
             }
+            $resolvedCompanyId = (int) $userCompanyId;
+        } elseif ($resolvedCompanyId === null) {
+            $defaultCompany = Company::query()->orderByDesc('is_hq')->orderByDesc('is_active')->orderBy('id')->first();
+            if ($defaultCompany === null) {
+                $defaultCompany = Company::create([
+                    'name' => (string) config('app.name', 'Primary Company'),
+                    'is_hq' => true,
+                    'is_active' => true,
+                    'created_by_id' => $user->id,
+                ]);
+            }
+            $resolvedCompanyId = (int) $defaultCompany->id;
+        }
+
+        $normalizedCode = isset($validated['code']) && trim((string) $validated['code']) !== ''
+            ? strtoupper(trim((string) $validated['code']))
+            : null;
+
+        if ($normalizedCode !== null
+            && AttendanceStation::query()
+                ->where('company_id', $resolvedCompanyId)
+                ->where('code', $normalizedCode)
+                ->exists()) {
+            return $this->errorResponse($request, 'VALIDATION_ERROR', 'This station code is already used for this company.', 422);
         }
 
         $station = AttendanceStation::create([
-            'company_id' => (int) $validated['company_id'],
+            'company_id' => $resolvedCompanyId,
             'name' => trim($validated['name']),
-            'code' => isset($validated['code']) && trim((string) $validated['code']) !== '' ? strtoupper(trim((string) $validated['code'])) : null,
+            'code' => $normalizedCode,
             'location_label' => isset($validated['location_label']) ? trim((string) $validated['location_label']) : null,
             'is_active' => $validated['is_active'] ?? true,
             'allowed_modes' => $validated['allowed_modes'] ?? AttendanceStation::VALID_MODES,
