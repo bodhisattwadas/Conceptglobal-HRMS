@@ -76,6 +76,14 @@ Route::prefix('attendance-app/v1/native')->name('api.attendance-app.native.')->g
                 Route::get('/sessions/{session}/scans', [StationController::class, 'scans'])
                     ->whereNumber('session')
                     ->name('sessions.scans');
+                Route::post('/sessions/{session}/captures/{scanId}/submit', [StationController::class, 'submitCapture'])
+                    ->whereNumber('session')
+                    ->whereUuid('scanId')
+                    ->name('sessions.captures.submit');
+                Route::post('/sessions/{session}/captures/{scanId}/cancel', [StationController::class, 'cancelCapture'])
+                    ->whereNumber('session')
+                    ->whereUuid('scanId')
+                    ->name('sessions.captures.cancel');
                 Route::get('/admin/summary', [StationController::class, 'todaySummary'])->name('admin.summary');
                 Route::get('/admin/attendance', [AdminAttendanceController::class, 'index'])
                     ->name('admin.attendance');

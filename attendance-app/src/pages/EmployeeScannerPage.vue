@@ -28,7 +28,7 @@
 
         <div v-if="submitting" class="absolute inset-0 bg-black/65 flex flex-col items-center justify-center text-white p-4 text-center">
           <div class="text-base font-semibold">Validating QR code...</div>
-          <div class="text-xs text-slate-200 mt-1">Preparing selfie camera</div>
+          <div class="text-xs text-slate-200 mt-1">Please face the station camera</div>
         </div>
 
         <div v-if="!cameraActive && !errorMessage" class="absolute inset-0 flex flex-col items-center justify-center text-white p-6 text-center bg-slate-900">

@@ -7,6 +7,7 @@ use App\Models\AttendanceSession;
 use App\Models\AttendanceStation;
 use App\Models\Company;
 use App\Services\AttendanceApp\AttendanceReadService;
+use App\Services\AttendanceApp\CaptureService;
 use App\Services\AttendanceApp\StationSessionService;
 use App\Services\AuditLogger;
 use Carbon\Carbon;
@@ -19,6 +20,7 @@ class StationController extends BaseAttendanceApiController
 {
     public function __construct(
         private readonly StationSessionService $sessionService,
+        private readonly CaptureService $captureService,
         private readonly AttendanceReadService $readService,
         private readonly AuditLogger $audit,
     ) {}
@@ -393,5 +395,42 @@ class StationController extends BaseAttendanceApiController
         }
 
         return $this->jsonNoStore($this->readService->adminTodaySummary($user));
+    }
+
+    public function submitCapture(Request $request, AttendanceSession $session, string $scanId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! Gate::forUser($user)->allows('operate', $session)) {
+            return $this->errorResponse($request, 'NOT_AUTHORIZED', 'You are not allowed to submit captures for this station.', 403);
+        }
+
+        $validated = $request->validate([
+            'request_id' => ['required', 'string', 'min:8', 'max:100'],
+            'photo' => ['required', 'file'],
+        ]);
+
+        $receipt = $this->captureService->submitFromStation(
+            $user,
+            $session,
+            $scanId,
+            trim((string) $validated['request_id']),
+            $request->file('photo'),
+            $request
+        );
+
+        return $this->jsonNoStore([
+            'status' => 'recorded',
+            'receipt' => $receipt,
+        ], 201);
+    }
+
+    public function cancelCapture(Request $request, AttendanceSession $session, string $scanId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! Gate::forUser($user)->allows('operate', $session)) {
+            return $this->errorResponse($request, 'NOT_AUTHORIZED', 'You are not allowed to cancel captures for this station.', 403);
+        }
+
+        return $this->jsonNoStore($this->captureService->cancelFromStation($user, $session, $scanId, $request));
     }
 }

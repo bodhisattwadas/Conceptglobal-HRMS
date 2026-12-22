@@ -444,13 +444,54 @@ class AttendanceAppMatrixTest extends TestCase
             ->assertCreated();
 
         // Employee without explicit company_id can scan when HRMS has only 1 company
-        $this->actingAs($empUser)
+        $scan = $this->actingAs($empUser)
             ->postJson('/api/attendance-app/v1/scan', [
                 'qr_payload' => $session->json('qr_payload'),
                 'request_id' => (string) Str::uuid(),
             ])
             ->assertOk()
             ->assertJsonPath('status', 'capture_required');
+
+        $sessionId = $session->json('session_id');
+        $scanId = $scan->json('scan_id');
+
+        // Station poll receives pending_capture with employee first name (no capture_grant secret exposed)
+        $poll = $this->actingAs($admin)
+            ->getJson("/api/attendance-app/v1/sessions/{$sessionId}/current-qr")
+            ->assertOk()
+            ->assertJsonPath('pending_capture.scan_id', $scanId)
+            ->assertJsonPath('pending_capture.employee_first_name', 'Solo');
+        $this->assertArrayNotHasKey('capture_grant', $poll->json('pending_capture'));
+
+        // Ordinary employee cannot call station capture submit endpoint
+        $this->actingAs($empUser)
+            ->post("/api/attendance-app/v1/sessions/{$sessionId}/captures/{$scanId}/submit", [
+                'request_id' => (string) Str::uuid(),
+                'photo' => $this->fakeJpeg(),
+            ], ['Accept' => 'application/json'])
+            ->assertForbidden();
+
+        // Station operator submits photo captured by the station front camera
+        $stationSubmit = $this->actingAs($admin)
+            ->post("/api/attendance-app/v1/sessions/{$sessionId}/captures/{$scanId}/submit", [
+                'request_id' => (string) Str::uuid(),
+                'photo' => $this->fakeJpeg(),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('status', 'recorded')
+            ->assertJsonPath('receipt.employee_first_name', 'Solo');
+
+        // Station queue is now empty and employee's phone status poll immediately gets the receipt
+        $this->actingAs($admin)
+            ->getJson("/api/attendance-app/v1/sessions/{$sessionId}/current-qr")
+            ->assertOk()
+            ->assertJsonPath('pending_capture', null);
+
+        $this->actingAs($empUser)
+            ->getJson("/api/attendance-app/v1/captures/{$scanId}/status")
+            ->assertOk()
+            ->assertJsonPath('status', 'completed')
+            ->assertJsonPath('receipt.attendance_record_id', $stationSubmit->json('receipt.attendance_record_id'));
     }
 
     private function fakeJpeg(): UploadedFile

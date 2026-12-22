@@ -1,9 +1,9 @@
 <template>
-  <div class="min-h-screen bg-slate-950 text-white flex flex-col justify-between p-4 sm:p-8 select-none">
+  <div class="min-h-screen bg-slate-950 text-white flex flex-col justify-between p-4 sm:p-6 select-none">
     <!-- Top Kiosk Header -->
-    <div class="max-w-4xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
+    <div class="max-w-5xl w-full mx-auto flex flex-wrap items-center justify-between gap-3">
       <div>
-        <div class="flex items-center gap-2.5">
+        <div class="flex flex-wrap items-center gap-2">
           <span
             :class="mode === 'CHECK_OUT' ? 'bg-sky-500' : 'bg-emerald-500'"
             class="text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full text-slate-950"
@@ -16,6 +16,12 @@
           >
             {{ connected ? 'Live' : 'Reconnecting...' }}
           </span>
+          <span
+            :class="cameraReady ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'"
+            class="text-xs font-medium px-2.5 py-1 rounded-full"
+          >
+            {{ cameraReady ? 'Station Camera Ready' : 'Station Camera Off' }}
+          </span>
           <span v-if="sequence > 0" class="text-xs text-slate-400">Seq #{{ sequence }}</span>
         </div>
         <h1 class="text-2xl sm:text-3xl font-bold mt-2">{{ stationName || 'Attendance Station' }}</h1>
@@ -23,6 +29,14 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          v-if="cameras.length > 1"
+          type="button"
+          @click="switchStationCamera"
+          class="rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold px-3.5 py-2.5 cursor-pointer"
+        >
+          Switch Camera
+        </button>
         <button
           type="button"
           @click="handleStop(false)"
@@ -43,44 +57,159 @@
       </div>
     </div>
 
-    <!-- Center QR Display (No employee PII ever displayed here) -->
-    <div class="my-6 flex flex-col items-center justify-center">
+    <!-- Main Center Stage: QR Mode OR Active Hands-Free Capture Mode OR Recorded Flash -->
+    <div class="max-w-5xl w-full mx-auto my-5 flex-1 flex flex-col items-center justify-center">
+      <!-- Recorded Success Flash -->
       <div
-        v-if="qrDataUrl && connected && !sessionEnded"
-        class="bg-white p-6 sm:p-8 rounded-3xl shadow-2xl"
+        v-if="recordedFlash"
+        class="w-full max-w-lg rounded-3xl bg-emerald-950/90 border-2 border-emerald-400 p-8 text-center space-y-3 shadow-2xl"
       >
-        <img
-          :src="qrDataUrl"
-          alt="Dynamic attendance QR code"
-          class="w-64 h-64 sm:w-80 sm:h-80 block"
-        />
-      </div>
-
-      <div
-        v-else
-        class="w-72 h-72 sm:w-80 sm:h-80 rounded-3xl border border-slate-800 bg-slate-900 flex flex-col items-center justify-center p-6 text-center space-y-3"
-      >
-        <p class="text-sm font-medium text-slate-200">{{ statusMessage }}</p>
-        <router-link
-          v-if="sessionEnded"
-          to="/admin"
-          class="rounded-xl bg-[#7e57a3] hover:bg-[#6d4894] text-white text-xs font-semibold px-4 py-2"
-        >
-          Back to Stations
-        </router-link>
-      </div>
-
-      <!-- Server-synced countdown -->
-      <div v-if="qrDataUrl && connected && !sessionEnded" class="mt-5 w-64 sm:w-80 space-y-1.5 text-center">
-        <div class="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
-          <div
-            class="h-full bg-[#9e74c7] transition-all duration-300"
-            :style="{ width: `${progressPercent}%` }"
-          ></div>
+        <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-emerald-500 text-slate-950 text-3xl font-bold">
+          &#10003;
         </div>
-        <p class="text-xs text-slate-400">
-          Rotates automatically after every scan or in <strong>{{ secondsRemaining }}s</strong>
+        <h2 class="text-2xl sm:text-3xl font-bold text-white">
+          {{ recordedFlash.mode === 'CHECK_OUT' ? 'Checked Out' : 'Checked In' }}, {{ recordedFlash.employee_first_name }}!
+        </h2>
+        <p class="text-sm text-emerald-200">
+          {{ recordedFlash.effective_local }} &middot;
+          <strong>{{ recordedFlash.is_late ? `Late (+${recordedFlash.late_minutes} min)` : recordedFlash.arrival_status === 'wfh' ? 'WFH' : 'On Time' }}</strong>
         </p>
+        <p class="text-xs text-emerald-300/80">Ready for next employee...</p>
+      </div>
+
+      <!-- Active Capture Banner (when an employee scanned the QR) -->
+      <div v-else-if="activeCapture" class="w-full max-w-2xl text-center space-y-4">
+        <div class="space-y-1">
+          <p class="text-xs uppercase tracking-widest text-amber-400 font-bold">Scan Accepted &middot; Look at Station Camera</p>
+          <h2 class="text-2xl sm:text-4xl font-extrabold text-white">
+            Look at the camera, {{ activeCapture.employee_first_name }}!
+          </h2>
+        </div>
+
+        <div v-if="captureError" class="rounded-xl bg-red-950/80 border border-red-400 text-red-200 text-sm px-4 py-3">
+          {{ captureError }}
+        </div>
+      </div>
+
+      <!-- Split Stage: QR Card (hidden during active capture / success flash) + Always-Mounted Station Front Camera -->
+      <div
+        v-show="!recordedFlash"
+        :class="activeCapture ? 'flex flex-col items-center w-full max-w-lg mt-3' : 'grid grid-cols-1 md:grid-cols-2 gap-6 items-center w-full max-w-4xl'"
+      >
+        <!-- Dynamic QR Panel (hidden while snapping photo) -->
+        <div v-show="!activeCapture" class="flex flex-col items-center justify-center">
+          <div
+            v-if="qrDataUrl && connected && !sessionEnded"
+            class="bg-white p-5 sm:p-7 rounded-3xl shadow-2xl"
+          >
+            <img
+              :src="qrDataUrl"
+              alt="Dynamic attendance QR code"
+              class="w-60 h-60 sm:w-72 sm:h-72 block"
+            />
+          </div>
+
+          <div
+            v-else
+            class="w-64 h-64 sm:w-72 sm:h-72 rounded-3xl border border-slate-800 bg-slate-900 flex flex-col items-center justify-center p-6 text-center space-y-3"
+          >
+            <p class="text-sm font-medium text-slate-200">{{ statusMessage }}</p>
+            <router-link
+              v-if="sessionEnded"
+              to="/admin"
+              class="rounded-xl bg-[#7e57a3] hover:bg-[#6d4894] text-white text-xs font-semibold px-4 py-2"
+            >
+              Back to Stations
+            </router-link>
+          </div>
+
+          <div v-if="qrDataUrl && connected && !sessionEnded" class="mt-4 w-60 sm:w-72 space-y-1.5 text-center">
+            <div class="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
+              <div
+                class="h-full bg-[#9e74c7] transition-all duration-300"
+                :style="{ width: `${progressPercent}%` }"
+              ></div>
+            </div>
+            <p class="text-xs text-slate-400">
+              Scan with your phone &middot; Rotates in <strong>{{ secondsRemaining }}s</strong>
+            </p>
+          </div>
+        </div>
+
+        <!-- Always-Mounted Station Front Camera Preview (expands automatically on scan) -->
+        <div class="flex flex-col items-center w-full">
+          <div
+            :class="activeCapture ? 'w-full max-w-md aspect-[4/3] ring-4 ring-amber-400' : 'w-full max-w-xs aspect-[4/3] border border-slate-800'"
+            class="relative rounded-3xl overflow-hidden bg-slate-900 shadow-2xl flex items-center justify-center transition-all"
+          >
+            <video
+              ref="stationVideoRef"
+              playsinline
+              muted
+              autoplay
+              class="w-full h-full object-cover scale-x-[-1]"
+            ></video>
+
+            <!-- Face guide + big 3-2-1 countdown during active capture -->
+            <div
+              v-if="activeCapture && cameraReady"
+              class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center"
+            >
+              <div class="w-40 h-52 sm:w-48 sm:h-60 rounded-[50%] border-2 border-dashed border-white/85"></div>
+              <div
+                v-if="uploadingPhoto"
+                class="mt-3 rounded-full bg-black/75 px-4 py-1.5 text-sm font-bold text-emerald-300"
+              >
+                Saving attendance...
+              </div>
+              <div
+                v-else-if="autoCountdown > 0"
+                class="absolute top-4 right-4 w-16 h-16 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center text-4xl font-black shadow-lg"
+              >
+                {{ autoCountdown }}
+              </div>
+            </div>
+
+            <!-- Prompt if station camera is not yet enabled -->
+            <div
+              v-if="!cameraReady"
+              class="absolute inset-0 bg-slate-900/95 flex flex-col items-center justify-center p-5 text-center space-y-3"
+            >
+              <p class="text-xs text-slate-300">{{ cameraError || 'Enable this station\'s front camera to automatically capture employee photos after they scan.' }}</p>
+              <button
+                type="button"
+                @click="startStationCamera()"
+                class="rounded-xl bg-[#7e57a3] hover:bg-[#6d4894] text-white text-xs font-semibold px-4 py-2.5 cursor-pointer"
+              >
+                Enable Station Front Camera
+              </button>
+            </div>
+          </div>
+
+          <!-- Active Capture Controls (manual Capture Now / Retry / Cancel) -->
+          <div v-if="activeCapture" class="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              :disabled="!cameraReady || uploadingPhoto"
+              @click="snapAndSubmitStationPhoto"
+              class="rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-bold text-sm px-5 py-2.5 cursor-pointer"
+            >
+              {{ uploadingPhoto ? 'Uploading...' : 'Capture Now' }}
+            </button>
+            <button
+              type="button"
+              :disabled="uploadingPhoto"
+              @click="cancelPendingCapture"
+              class="rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white font-semibold text-sm px-4 py-2.5 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+
+          <p v-else class="mt-2.5 text-xs text-slate-400 text-center">
+            Station Front Camera &middot; Auto-captures 3s after employee scans QR
+          </p>
+        </div>
       </div>
     </div>
 
@@ -93,7 +222,7 @@
         </div>
         <div class="rounded-xl bg-slate-900 border border-slate-800 p-3">
           <div class="text-xl font-bold text-amber-400">{{ counts.awaiting_capture }}</div>
-          <div class="text-[11px] text-slate-400 mt-0.5">Awaiting Selfie</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">Awaiting Photo</div>
         </div>
         <div class="rounded-xl bg-slate-900 border border-slate-800 p-3">
           <div class="text-xl font-bold text-emerald-400">{{ counts.completed }}</div>
@@ -104,9 +233,6 @@
           <div class="text-[11px] text-slate-400 mt-0.5">Expired</div>
         </div>
       </div>
-      <p class="text-[11px] text-slate-500 text-center mt-2">
-        Normal Stop lets already-scanned employees finish their selfie within their 60s window. Security Revoke cancels all pending selfies immediately.
-      </p>
     </div>
   </div>
 </template>
@@ -115,13 +241,26 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import QRCode from 'qrcode';
-import { apiRequest } from '../api/client';
+import { apiRequest, createRequestId } from '../api/client';
+import {
+  captureCompressedJpeg,
+  humanizeCameraError,
+  listVideoCameras,
+  openCameraStream,
+  stopCameraStream,
+} from '../camera/cameraAdapter';
 import { authState } from '../state/auth';
 
 const route = useRoute();
 const router = useRouter();
 const sessionId = computed(() => route.params.sessionId);
 const canRevoke = computed(() => Boolean(authState.profile?.capabilities?.can_revoke_sessions));
+
+const stationVideoRef = ref(null);
+const cameraReady = ref(false);
+const cameraError = ref('');
+const cameras = ref([]);
+const selectedCameraIdx = ref(0);
 
 const stationName = ref('');
 const locationLabel = ref('');
@@ -141,17 +280,28 @@ const counts = reactive({
   expired: 0,
 });
 
+// Station front-camera capture state
+const activeCapture = ref(null);
+const autoCountdown = ref(0);
+const uploadingPhoto = ref(false);
+const captureError = ref('');
+const recordedFlash = ref(null);
+
+let stationStream = null;
 let expiresAtMs = 0;
 let serverOffsetMs = 0;
 let pollIntervalMs = 1000;
 let pollTimeout = null;
 let summaryTimeout = null;
 let countdownTimer = null;
+let autoCaptureTimer = null;
+let flashTimeout = null;
 let activeController = null;
 let activePollGeneration = 0;
 let lastRenderedPayload = '';
 let failureStreak = 0;
 let destroyed = false;
+let activeCaptureRequestId = '';
 
 const progressPercent = computed(() => {
   if (ttlSeconds.value <= 0) return 0;
@@ -164,7 +314,151 @@ function clearDisplayedQr(message) {
   statusMessage.value = message;
 }
 
+function stopAutoCaptureTimer() {
+  if (autoCaptureTimer) {
+    window.clearInterval(autoCaptureTimer);
+    autoCaptureTimer = null;
+  }
+}
+
+function stopStationCamera() {
+  if (stationStream) {
+    stopCameraStream(stationStream);
+    stationStream = null;
+  }
+  if (stationVideoRef.value) {
+    stationVideoRef.value.srcObject = null;
+  }
+  cameraReady.value = false;
+}
+
+async function startStationCamera(deviceId = null) {
+  stopStationCamera();
+  cameraError.value = '';
+  try {
+    stationStream = await openCameraStream({ facingMode: 'user', deviceId });
+    if (stationVideoRef.value) {
+      stationVideoRef.value.srcObject = stationStream;
+      await stationVideoRef.value.play().catch(() => {});
+    }
+    cameraReady.value = true;
+    cameras.value = await listVideoCameras();
+
+    // If a capture was already waiting for the camera to turn on, start its 3-second countdown now
+    if (activeCapture.value && !uploadingPhoto.value && !autoCaptureTimer) {
+      beginAutoCountdown();
+    }
+  } catch (err) {
+    stopStationCamera();
+    cameraError.value = humanizeCameraError(err);
+  }
+}
+
+function switchStationCamera() {
+  if (cameras.value.length < 2) return;
+  selectedCameraIdx.value = (selectedCameraIdx.value + 1) % cameras.value.length;
+  startStationCamera(cameras.value[selectedCameraIdx.value].deviceId);
+}
+
+function beginAutoCountdown() {
+  stopAutoCaptureTimer();
+  autoCountdown.value = 3;
+  autoCaptureTimer = window.setInterval(() => {
+    if (destroyed || !activeCapture.value || uploadingPhoto.value) {
+      stopAutoCaptureTimer();
+      return;
+    }
+    if (autoCountdown.value <= 1) {
+      autoCountdown.value = 0;
+      stopAutoCaptureTimer();
+      snapAndSubmitStationPhoto();
+      return;
+    }
+    autoCountdown.value -= 1;
+  }, 1000);
+}
+
+function engagePendingCapture(pending) {
+  if (!pending) return;
+  if (activeCapture.value?.scan_id === pending.scan_id) return;
+
+  activeCapture.value = pending;
+  captureError.value = '';
+  activeCaptureRequestId = createRequestId();
+
+  if (cameraReady.value) {
+    beginAutoCountdown();
+  }
+}
+
+async function snapAndSubmitStationPhoto() {
+  if (!activeCapture.value || uploadingPhoto.value) return;
+  if (!cameraReady.value || !stationVideoRef.value) {
+    captureError.value = 'Please enable the station front camera first.';
+    return;
+  }
+
+  stopAutoCaptureTimer();
+  uploadingPhoto.value = true;
+  captureError.value = '';
+
+  const targetScanId = activeCapture.value.scan_id;
+  const targetFirstName = activeCapture.value.employee_first_name;
+
+  try {
+    const { blob } = await captureCompressedJpeg(stationVideoRef.value, { maxEdge: 720, quality: 0.82 });
+    const formData = new FormData();
+    formData.append('request_id', activeCaptureRequestId);
+    formData.append('photo', blob, 'station-capture.jpg');
+
+    const res = await apiRequest(`/sessions/${sessionId.value}/captures/${targetScanId}/submit`, {
+      method: 'POST',
+      body: formData,
+      isFormData: true,
+      requestId: activeCaptureRequestId,
+    });
+
+    activeCapture.value = null;
+    autoCountdown.value = 0;
+    recordedFlash.value = {
+      ...(res.receipt || {}),
+      employee_first_name: res.receipt?.employee_first_name || targetFirstName,
+    };
+
+    refreshSummaryOnce();
+
+    if (flashTimeout) window.clearTimeout(flashTimeout);
+    flashTimeout = window.setTimeout(() => {
+      recordedFlash.value = null;
+    }, 2500);
+  } catch (err) {
+    // If expired/cancelled/duplicate on server, release the capture overlay so kiosk recovers cleanly
+    if (err?.status === 410 || err?.status === 404 || err?.status === 409) {
+      activeCapture.value = null;
+      autoCountdown.value = 0;
+      captureError.value = '';
+      return;
+    }
+    captureError.value = err?.message || 'Could not upload photo. Tap Capture Now to retry or Cancel.';
+  } finally {
+    uploadingPhoto.value = false;
+  }
+}
+
+async function cancelPendingCapture() {
+  stopAutoCaptureTimer();
+  const scanId = activeCapture.value?.scan_id;
+  activeCapture.value = null;
+  autoCountdown.value = 0;
+  captureError.value = '';
+
+  if (scanId) {
+    apiRequest(`/sessions/${sessionId.value}/captures/${scanId}/cancel`, { method: 'POST' }).catch(() => {});
+  }
+}
+
 function stopTimers() {
+  stopAutoCaptureTimer();
   if (pollTimeout) {
     window.clearTimeout(pollTimeout);
     pollTimeout = null;
@@ -176,6 +470,10 @@ function stopTimers() {
   if (countdownTimer) {
     window.clearInterval(countdownTimer);
     countdownTimer = null;
+  }
+  if (flashTimeout) {
+    window.clearTimeout(flashTimeout);
+    flashTimeout = null;
   }
   if (activeController) {
     activeController.abort();
@@ -203,14 +501,13 @@ async function renderQrPayload(payload) {
   lastRenderedPayload = payload;
   qrDataUrl.value = await QRCode.toDataURL(payload, {
     width: 360,
-    margin: 4, // Quiet zone
+    margin: 4,
     errorCorrectionLevel: 'M',
     color: { dark: '#000000', light: '#ffffff' },
   });
 }
 
 async function applyQrResponse(res, generation) {
-  // Ignore stale/out-of-order responses
   if (destroyed || generation !== activePollGeneration) return;
   if (res.sequence && res.sequence < sequence.value) return;
 
@@ -237,6 +534,16 @@ async function applyQrResponse(res, generation) {
   failureStreak = 0;
   updateCountdown();
   await renderQrPayload(res.qr_payload);
+
+  // Trigger hands-free station capture if an employee just scanned
+  if (!recordedFlash.value && res.pending_capture) {
+    engagePendingCapture(res.pending_capture);
+  } else if (!res.pending_capture && activeCapture.value && !uploadingPhoto.value) {
+    // Employee cancelled or expired on server
+    stopAutoCaptureTimer();
+    activeCapture.value = null;
+    autoCountdown.value = 0;
+  }
 }
 
 async function pollOnce() {
@@ -270,6 +577,7 @@ async function pollOnce() {
       sessionEnded.value = true;
       clearDisplayedQr('Session authorization expired. Please sign in again.');
       stopTimers();
+      stopStationCamera();
       if (err.status === 401) {
         router.replace('/login');
       }
@@ -281,6 +589,7 @@ async function pollOnce() {
       sessionEnded.value = true;
       clearDisplayedQr(err?.message || 'This attendance session has ended.');
       stopTimers();
+      stopStationCamera();
       return;
     }
 
@@ -299,24 +608,27 @@ function scheduleNextPoll(delayMs) {
   pollTimeout = window.setTimeout(pollOnce, delayMs);
 }
 
-async function pollSummary() {
-  if (destroyed || document.hidden || sessionEnded.value) return;
+async function refreshSummaryOnce() {
   try {
     const res = await apiRequest(`/sessions/${sessionId.value}/summary`);
     Object.assign(counts, res.counts || {});
   } catch {
-    // Non-fatal
-  } finally {
-    if (!destroyed && !document.hidden && !sessionEnded.value) {
-      summaryTimeout = window.setTimeout(pollSummary, 4000);
-    }
+    // non-fatal
+  }
+}
+
+async function pollSummary() {
+  if (destroyed || document.hidden || sessionEnded.value) return;
+  await refreshSummaryOnce();
+  if (!destroyed && !document.hidden && !sessionEnded.value) {
+    summaryTimeout = window.setTimeout(pollSummary, 4000);
   }
 }
 
 async function handleStop(securityRevoke) {
   const promptText = securityRevoke
-    ? 'SECURITY REVOKE: Stop this station AND cancel all pending employee selfies immediately?'
-    : 'Stop this station session? (Employees who already scanned can still finish their selfie within 60s.)';
+    ? 'SECURITY REVOKE: Stop this station AND cancel all pending captures immediately?'
+    : 'Stop this station session?';
 
   if (!window.confirm(promptText)) return;
 
@@ -329,6 +641,7 @@ async function handleStop(securityRevoke) {
     sessionEnded.value = true;
     clearDisplayedQr(securityRevoke ? 'Session security-revoked.' : 'Session stopped.');
     stopTimers();
+    stopStationCamera();
     router.replace('/admin');
   } catch (err) {
     window.alert(err?.message || 'Failed to stop session.');
@@ -342,9 +655,11 @@ function handleVisibilityChange() {
     connected.value = false;
     clearDisplayedQr('Display paused while screen is hidden.');
     stopTimers();
+    stopStationCamera();
   } else if (!sessionEnded.value) {
     statusMessage.value = 'Revalidating station session...';
     countdownTimer = window.setInterval(updateCountdown, 500);
+    startStationCamera();
     pollOnce();
     pollSummary();
   }
@@ -354,6 +669,7 @@ onMounted(() => {
   ttlSeconds.value = Number(authState.profile?.config?.qr_ttl_seconds || 20);
   document.addEventListener('visibilitychange', handleVisibilityChange);
   countdownTimer = window.setInterval(updateCountdown, 500);
+  startStationCamera();
   pollOnce();
   pollSummary();
 });
@@ -362,6 +678,7 @@ onBeforeUnmount(() => {
   destroyed = true;
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   stopTimers();
+  stopStationCamera();
   clearDisplayedQr('');
 });
 </script>

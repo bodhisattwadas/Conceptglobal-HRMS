@@ -94,6 +94,7 @@ class AttendanceReadService
             ],
             'today' => $todayStatus,
             'config' => [
+                'capture_source' => (string) config('attendance_app.photo.capture_source', 'station'),
                 'poll_interval_ms' => (int) config('attendance_app.poll_interval_ms', 1000),
                 'qr_ttl_seconds' => (int) config('attendance_app.qr_ttl_seconds', 20),
                 'capture_grant_ttl_seconds' => (int) config('attendance_app.capture_grant_ttl_seconds', 60),

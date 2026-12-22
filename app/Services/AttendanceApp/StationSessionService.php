@@ -150,6 +150,7 @@ class StationSessionService
             'sequence' => (int) ($token?->sequence ?? $session->sequence),
             'qr_payload' => $isExpired ? null : $payload,
             'needs_refresh' => $isExpired,
+            'pending_capture' => $this->nextPendingCapture($session, $now),
             'server_time' => $now->copy()->utc()->toIso8601String(),
             'expires_at' => $token?->expires_at?->copy()->utc()->toIso8601String(),
             'poll_interval_ms' => (int) config('attendance_app.poll_interval_ms', 1000),
@@ -244,6 +245,7 @@ class StationSessionService
                 'sequence' => (int) $currentToken->sequence,
                 'qr_payload' => $payload,
                 'needs_refresh' => false,
+                'pending_capture' => $this->nextPendingCapture($lockedSession, $now),
                 'server_time' => $now->copy()->utc()->toIso8601String(),
                 'expires_at' => $currentToken->expires_at->copy()->utc()->toIso8601String(),
                 'poll_interval_ms' => (int) config('attendance_app.poll_interval_ms', 1000),
@@ -393,6 +395,36 @@ class StationSessionService
         $lastActive = $session->last_activity_at ?? $session->started_at;
 
         return $lastActive !== null && $lastActive->copy()->addMinutes($timeoutMinutes)->lte($now);
+    }
+
+    /**
+     * Return the oldest unexpired pending capture session awaiting a photo from this station's camera.
+     * Exposes only first name + scan_id + timing metadata (no secrets or full PII).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function nextPendingCapture(AttendanceSession $session, CarbonInterface $now): ?array
+    {
+        $pending = AttendanceCaptureSession::query()
+            ->with('employee:id,first_name')
+            ->where('session_id', $session->id)
+            ->where('status', AttendanceCaptureSession::STATUS_ISSUED)
+            ->where('expires_at', '>', $now)
+            ->orderBy('accepted_at')
+            ->orderBy('id')
+            ->first();
+
+        if ($pending === null) {
+            return null;
+        }
+
+        return [
+            'scan_id' => $pending->scan_id,
+            'employee_first_name' => $pending->employee?->first_name ?? 'Employee',
+            'mode' => $pending->punch_mode,
+            'accepted_at' => $pending->accepted_at?->copy()->utc()->toIso8601String(),
+            'expires_at' => $pending->expires_at?->copy()->utc()->toIso8601String(),
+        ];
     }
 
     private function expireSessionLocked(

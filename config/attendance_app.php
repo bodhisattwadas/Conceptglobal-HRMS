@@ -62,6 +62,7 @@ return [
     |--------------------------------------------------------------------------
     */
     'photo' => [
+        'capture_source' => (string) env('ATTENDANCE_APP_CAPTURE_SOURCE', 'station'),
         'disk' => (string) env('ATTENDANCE_APP_PHOTO_DISK', 'local'),
         'base_path' => 'attendance-captures',
         'max_upload_kb' => max(256, min(5120, (int) env('ATTENDANCE_APP_MAX_UPLOAD_KB', 2048))),

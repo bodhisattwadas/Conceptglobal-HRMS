@@ -315,6 +315,220 @@ class CaptureService
         }, 3);
     }
 
+    /**
+     * Submit a live photo captured by the trusted station kiosk's front camera.
+     * Authorized by the station operator's policy for $session; bound strictly to $session->id + $scanId.
+     *
+     * @return array<string, mixed>
+     */
+    public function submitFromStation(
+        User $operator,
+        AttendanceSession $session,
+        string $scanId,
+        string $requestId,
+        UploadedFile $photo,
+        ?Request $request = null,
+    ): array {
+        $now = Carbon::now();
+
+        $captureSession = AttendanceCaptureSession::query()
+            ->with(['station', 'session', 'employee.workInformation', 'attendanceRecord'])
+            ->where('scan_id', $scanId)
+            ->first();
+
+        if ($captureSession === null || (int) $captureSession->session_id !== (int) $session->id) {
+            throw new AttendanceAppException(
+                'RESOURCE_NOT_FOUND',
+                'Pending capture session not found for this station session.',
+                404
+            );
+        }
+
+        $employee = $captureSession->employee;
+        if (! $employee || ! $employee->is_active) {
+            throw new AttendanceAppException(
+                'EMPLOYEE_INACTIVE',
+                'Employee account is inactive or archived.',
+                403
+            );
+        }
+
+        $realPath = $photo->getRealPath();
+        $rawHash = (is_string($realPath) && is_file($realPath))
+            ? (hash_file('sha256', $realPath) ?: '')
+            : '';
+        $requestFingerprint = hash('sha256', $scanId.'|'.$rawHash);
+
+        $existingCapture = AttendanceCapture::query()
+            ->with(['captureSession.station', 'attendanceRecord'])
+            ->where('employee_id', $employee->id)
+            ->where('capture_request_key', $requestId)
+            ->first();
+
+        if ($existingCapture !== null) {
+            return $this->resolveIdempotentCapture($existingCapture, $requestFingerprint, $employee);
+        }
+
+        $this->assertCaptureSessionSubmittable($captureSession, $session->fresh(), $now);
+
+        $stored = $this->storage->storeNormalized($photo);
+
+        try {
+            return DB::transaction(function () use (
+                $operator,
+                $captureSession,
+                $employee,
+                $requestId,
+                $requestFingerprint,
+                $stored,
+                $now,
+                $request
+            ): array {
+                /** @var AttendanceSession $lockedSession */
+                $lockedSession = AttendanceSession::query()
+                    ->whereKey($captureSession->session_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                /** @var AttendanceCaptureSession $lockedCaptureSession */
+                $lockedCaptureSession = AttendanceCaptureSession::query()
+                    ->with('station')
+                    ->whereKey($captureSession->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                /** @var Employee $lockedEmployee */
+                $lockedEmployee = Employee::query()
+                    ->with('workInformation')
+                    ->whereKey($employee->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $lockedExisting = AttendanceCapture::query()
+                    ->with(['captureSession.station', 'attendanceRecord'])
+                    ->where('employee_id', $lockedEmployee->id)
+                    ->where('capture_request_key', $requestId)
+                    ->first();
+
+                if ($lockedExisting !== null) {
+                    $this->storage->deleteSafely($stored['disk'], $stored['storage_key']);
+
+                    return $this->resolveIdempotentCapture($lockedExisting, $requestFingerprint, $lockedEmployee);
+                }
+
+                if (! $lockedEmployee->is_active) {
+                    throw new AttendanceAppException(
+                        'EMPLOYEE_INACTIVE',
+                        'Employee account is inactive or archived.',
+                        403
+                    );
+                }
+
+                $this->assertCaptureSessionSubmittable($lockedCaptureSession, $lockedSession, $now);
+
+                $record = $this->attendanceWriter->recordPunch(
+                    $lockedEmployee,
+                    $lockedCaptureSession->punch_mode,
+                    $lockedCaptureSession->accepted_at,
+                    'qr_app'
+                );
+
+                $retentionDays = max(1, (int) config('attendance_app.photo.retention_days', 30));
+
+                $capture = AttendanceCapture::create([
+                    'capture_session_id' => $lockedCaptureSession->id,
+                    'employee_id' => $lockedEmployee->id,
+                    'attendance_record_id' => $record->id,
+                    'punch_type' => $lockedCaptureSession->punch_mode,
+                    'storage_disk' => $stored['disk'],
+                    'storage_key' => $stored['storage_key'],
+                    'sha256' => $stored['sha256'],
+                    'mime' => $stored['mime'],
+                    'bytes' => $stored['bytes'],
+                    'width' => $stored['width'],
+                    'height' => $stored['height'],
+                    'uploaded_at' => $now,
+                    'retain_until' => $now->copy()->addDays($retentionDays),
+                    'capture_request_key' => $requestId,
+                    'request_fingerprint' => $requestFingerprint,
+                ]);
+
+                $lockedCaptureSession->forceFill([
+                    'status' => AttendanceCaptureSession::STATUS_COMPLETED,
+                    'completed_at' => $now,
+                    'attendance_record_id' => $record->id,
+                    'encrypted_replay_grant' => null,
+                ])->save();
+
+                $lockedSession->forceFill(['last_activity_at' => $now])->save();
+
+                $this->audit->log('attendance_app.capture.completed_by_station', $capture, null, [
+                    'employee_id' => $lockedEmployee->id,
+                    'operator_user_id' => $operator->id,
+                    'attendance_record_id' => $record->id,
+                    'punch_type' => $lockedCaptureSession->punch_mode,
+                    'scan_id' => $lockedCaptureSession->scan_id,
+                    'bytes' => $stored['bytes'],
+                ], $request);
+
+                return array_merge(
+                    $this->receiptPayload($lockedCaptureSession, $record, $lockedEmployee),
+                    ['employee_first_name' => $lockedEmployee->first_name]
+                );
+            }, 3);
+        } catch (Throwable $e) {
+            $this->storage->deleteSafely($stored['disk'], $stored['storage_key']);
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Cancel a pending capture session from the station kiosk (e.g. employee walked away).
+     *
+     * @return array<string, mixed>
+     */
+    public function cancelFromStation(
+        User $operator,
+        AttendanceSession $session,
+        string $scanId,
+        ?Request $request = null,
+    ): array {
+        $now = Carbon::now();
+
+        return DB::transaction(function () use ($operator, $session, $scanId, $now, $request): array {
+            $captureSession = AttendanceCaptureSession::query()
+                ->where('scan_id', $scanId)
+                ->where('session_id', $session->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($captureSession === null) {
+                throw new AttendanceAppException('RESOURCE_NOT_FOUND', 'Capture session not found.', 404);
+            }
+
+            if ($captureSession->status === AttendanceCaptureSession::STATUS_ISSUED) {
+                $captureSession->forceFill([
+                    'status' => AttendanceCaptureSession::STATUS_CANCELLED,
+                    'cancelled_at' => $now,
+                    'encrypted_replay_grant' => null,
+                ])->save();
+
+                $this->audit->log('attendance_app.capture.cancelled_by_station', $captureSession, null, [
+                    'operator_user_id' => $operator->id,
+                    'employee_id' => $captureSession->employee_id,
+                    'scan_id' => $captureSession->scan_id,
+                ], $request);
+            }
+
+            return [
+                'scan_id' => $captureSession->scan_id,
+                'status' => $captureSession->status,
+                'server_time' => $now->copy()->utc()->toIso8601String(),
+            ];
+        }, 3);
+    }
+
     private function assertCaptureSessionSubmittable(
         AttendanceCaptureSession $captureSession,
         ?AttendanceSession $stationSession,
