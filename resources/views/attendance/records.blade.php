@@ -159,8 +159,22 @@
                     </td>
                 @endif
                 @if ($isSuperAdmin)
-                    <td class="text-end">
+                    <td class="text-end text-nowrap">
+                        <button type="button"
+                                class="btn btn-sm btn-outline-primary py-0 px-2 me-1"
+                                data-bs-toggle="modal"
+                                data-bs-target="#editAttendanceModal"
+                                data-action="{{ route('attendance.records.update', $record) }}"
+                                data-employee="{{ $record->employee?->full_name ?? 'Employee' }}"
+                                data-date="{{ $record->attendance_date?->toDateString() }}"
+                                data-checkin="{{ $record->check_in_at?->copy()->timezone($tz)->format('H:i') ?? '' }}"
+                                data-checkout="{{ $record->check_out_at?->copy()->timezone($tz)->format('H:i') ?? '' }}"
+                                data-workmode="{{ $record->work_mode ?: 'office' }}"
+                                data-status="{{ $record->status ?: 'open' }}">
+                            Edit
+                        </button>
                         <form method="post"
+                              class="d-inline"
                               action="{{ route('attendance.records.destroy', $record) }}"
                               onsubmit="return confirm('Delete this attendance record (and any linked capture photos)?');">
                             @csrf
@@ -181,6 +195,81 @@
         </tbody>
     </table>
     <div class="p-3">{{ $records->links() }}</div>
+
+    @if ($isSuperAdmin)
+        <div class="modal fade" id="editAttendanceModal" tabindex="-1" aria-labelledby="editAttendanceModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <form method="post" id="editAttendanceForm" class="modal-content">
+                    @csrf
+                    @method('PUT')
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="editAttendanceModalLabel">Edit Attendance Record</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="small text-secondary mb-3">
+                            Employee: <strong id="editAttendanceEmployee" class="text-dark"></strong>
+                        </p>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label form-label-sm">Date</label>
+                                <input type="date" name="attendance_date" id="editAttendanceDate" class="form-control form-control-sm" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label form-label-sm">Work Mode</label>
+                                <select name="work_mode" id="editAttendanceWorkMode" class="form-select form-select-sm" required>
+                                    <option value="office">Office</option>
+                                    <option value="wfh">WFH</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label form-label-sm">Check In</label>
+                                <input type="time" name="check_in_at" id="editAttendanceCheckIn" class="form-control form-control-sm" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label form-label-sm">Check Out</label>
+                                <input type="time" name="check_out_at" id="editAttendanceCheckOut" class="form-control form-control-sm">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label form-label-sm">Status</label>
+                                <select name="status" id="editAttendanceStatus" class="form-select form-select-sm">
+                                    <option value="open">Open</option>
+                                    <option value="closed">Closed</option>
+                                    <option value="regularized">Regularized (Late Exempt)</option>
+                                    <option value="cancelled">Cancelled</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label form-label-sm">Edit Reason (Optional)</label>
+                                <input type="text" name="reason" id="editAttendanceReason" maxlength="255" placeholder="e.g. Forgot punch out" class="form-control form-control-sm">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-oh-light btn-sm" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-oh btn-sm">Save Changes</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        @push('scripts')
+            <script>
+                document.getElementById('editAttendanceModal')?.addEventListener('show.bs.modal', function (event) {
+                    const btn = event.relatedTarget;
+                    if (!btn) return;
+                    document.getElementById('editAttendanceForm').action = btn.getAttribute('data-action') || '';
+                    document.getElementById('editAttendanceEmployee').textContent = btn.getAttribute('data-employee') || '';
+                    document.getElementById('editAttendanceDate').value = btn.getAttribute('data-date') || '';
+                    document.getElementById('editAttendanceCheckIn').value = btn.getAttribute('data-checkin') || '';
+                    document.getElementById('editAttendanceCheckOut').value = btn.getAttribute('data-checkout') || '';
+                    document.getElementById('editAttendanceWorkMode').value = btn.getAttribute('data-workmode') || 'office';
+                    document.getElementById('editAttendanceStatus').value = btn.getAttribute('data-status') || 'open';
+                    document.getElementById('editAttendanceReason').value = '';
+                });
+            </script>
+        @endpush
+    @endif
 @endsection
 
 @push('styles')

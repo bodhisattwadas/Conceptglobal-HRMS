@@ -104,6 +104,55 @@ class AdminAttendanceController extends BaseAttendanceApiController
         return $this->storage->streamPrivateResponse($capture);
     }
 
+    public function update(Request $request, AttendanceRecord $record): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->isSuperAdmin()) {
+            return $this->errorResponse($request, 'NOT_AUTHORIZED', 'Super Admin permission is required to edit attendance records.', 403);
+        }
+
+        $validated = $request->validate([
+            'attendance_date' => ['required', 'date'],
+            'check_in_at' => ['required', 'string', 'max:40'],
+            'check_out_at' => ['nullable', 'string', 'max:40'],
+            'work_mode' => ['required', 'in:office,wfh'],
+            'status' => ['nullable', 'in:open,closed,regularized,cancelled'],
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $updated = $this->attendanceWriter->updateRecord(
+            $record,
+            $user,
+            (string) $validated['attendance_date'],
+            (string) $validated['check_in_at'],
+            $validated['check_out_at'] ?? null,
+            (string) $validated['work_mode'],
+            $validated['status'] ?? null,
+            $validated['reason'] ?? null,
+            $request
+        );
+
+        $timezone = $updated->employee
+            ? $this->lateArrival->resolveTimezone($updated->employee)
+            : (string) config('app.timezone', 'Asia/Kolkata');
+
+        return $this->jsonNoStore([
+            'message' => 'Attendance record updated.',
+            'record' => [
+                'id' => $updated->id,
+                'business_date' => $updated->attendance_date?->toDateString(),
+                'check_in_local' => $updated->check_in_at?->copy()->timezone($timezone)->format('H:i'),
+                'check_out_local' => $updated->check_out_at?->copy()->timezone($timezone)->format('H:i'),
+                'worked_minutes' => (int) $updated->worked_minutes,
+                'work_mode' => $updated->work_mode,
+                'arrival_status' => $updated->arrival_status,
+                'is_late' => (bool) $updated->is_late,
+                'late_minutes' => (int) $updated->late_minutes,
+                'status' => $updated->status,
+            ],
+        ]);
+    }
+
     public function destroy(Request $request, AttendanceRecord $record): JsonResponse
     {
         $user = $request->user();

@@ -73,6 +73,9 @@ Route::prefix('api/attendance-app/v1')->name('attendance-app.api.')->group(funct
                 Route::get('/admin/summary', [StationController::class, 'todaySummary'])->name('admin.summary');
                 Route::get('/admin/attendance', [AdminAttendanceController::class, 'index'])
                     ->name('admin.attendance');
+                Route::patch('/admin/attendance/{record}', [AdminAttendanceController::class, 'update'])
+                    ->whereNumber('record')
+                    ->name('admin.attendance.update');
                 Route::delete('/admin/attendance/{record}', [AdminAttendanceController::class, 'destroy'])
                     ->whereNumber('record')
                     ->name('admin.attendance.destroy');

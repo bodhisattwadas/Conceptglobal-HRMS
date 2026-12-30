@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\AttendanceAppException;
 use App\Models\AttendanceDevice;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceRegularizationRequest;
@@ -259,6 +260,43 @@ class AttendanceController extends Controller
         };
 
         return back()->with('status', "Attendance recorded for {$employee->full_name}: {$statusLabel}.");
+    }
+
+    public function updateRecord(Request $request, AttendanceRecord $record): RedirectResponse
+    {
+        $user = $request->user();
+        if (! $user?->isSuperAdmin()) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'attendance_date' => ['required', 'date'],
+            'check_in_at' => ['required', 'string', 'max:40'],
+            'check_out_at' => ['nullable', 'string', 'max:40'],
+            'work_mode' => ['required', 'in:office,wfh'],
+            'status' => ['nullable', 'in:open,closed,regularized,cancelled'],
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        try {
+            $updated = $this->attendanceWriter->updateRecord(
+                $record,
+                $user,
+                (string) $validated['attendance_date'],
+                (string) $validated['check_in_at'],
+                $validated['check_out_at'] ?? null,
+                (string) $validated['work_mode'],
+                $validated['status'] ?? null,
+                $validated['reason'] ?? null,
+                $request
+            );
+        } catch (AttendanceAppException $e) {
+            return back()->withErrors(['attendance' => $e->getMessage()]);
+        }
+
+        $name = $updated->employee?->full_name ?? "Record #{$updated->id}";
+
+        return back()->with('status', "Attendance record updated for {$name} ({$updated->attendance_date?->format('d/m/Y')}).");
     }
 
     public function destroyRecord(Request $request, AttendanceRecord $record): RedirectResponse

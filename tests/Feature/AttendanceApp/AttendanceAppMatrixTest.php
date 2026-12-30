@@ -16,6 +16,7 @@ use App\Models\LeaveSetting;
 use App\Models\LeaveType;
 use App\Models\User;
 use App\Models\WorkFromHomeDay;
+use App\Services\AbsenceDeductionService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -755,6 +756,116 @@ class AttendanceAppMatrixTest extends TestCase
             ->assertJsonPath('error.code', 'SESSION_STOPPED')
             ->assertJsonPath('error.meta.status', 'timed_out')
             ->assertJsonPath('error.meta.station_id', $station->id);
+    }
+
+    public function test_super_admin_can_edit_attendance_records_via_api_and_web_with_late_penalty_resync(): void
+    {
+        LeaveSetting::create(['annual_leave_days' => 12, 'approval_required' => true]);
+
+        $company = Company::create(['name' => 'Edit Co', 'is_active' => true]);
+        $admin = User::factory()->create(['access_level' => 'super_admin']);
+        $empUser = User::factory()->create(['access_level' => 'employee']);
+        $emp = Employee::create([
+            'user_id' => $empUser->id,
+            'first_name' => 'Neha',
+            'last_name' => 'Editor',
+            'email' => 'neha@example.test',
+            'is_active' => true,
+        ]);
+        EmployeeWorkInformation::create([
+            'employee_id' => $emp->id,
+            'company_id' => $company->id,
+            'timezone' => 'Asia/Kolkata',
+            'is_active' => true,
+        ]);
+
+        // Create 2 late days so 1.0 leave deduction is triggered
+        $rec1 = AttendanceRecord::create([
+            'employee_id' => $emp->id,
+            'attendance_date' => '2026-08-03',
+            'check_in_at' => Carbon::parse('2026-08-03 10:45:00', 'Asia/Kolkata'),
+            'work_mode' => 'office',
+            'is_late' => true,
+            'late_minutes' => 15,
+            'arrival_status' => 'late',
+            'source' => 'qr_app',
+            'status' => 'open',
+        ]);
+        $rec2 = AttendanceRecord::create([
+            'employee_id' => $emp->id,
+            'attendance_date' => '2026-08-04',
+            'check_in_at' => Carbon::parse('2026-08-04 10:50:00', 'Asia/Kolkata'),
+            'work_mode' => 'office',
+            'is_late' => true,
+            'late_minutes' => 20,
+            'arrival_status' => 'late',
+            'source' => 'qr_app',
+            'status' => 'open',
+        ]);
+        app(AbsenceDeductionService::class)->syncLateArrivalPenaltiesForMonth($emp, '2026-08');
+        $this->assertEquals(1.0, (float) LeaveDeduction::where('employee_id', $emp->id)->sum('days'));
+
+        // Employee cannot edit via API or Web
+        $this->actingAs($empUser)
+            ->patchJson("/api/attendance-app/v1/admin/attendance/{$rec1->id}", [
+                'attendance_date' => '2026-08-03',
+                'check_in_at' => '09:30',
+                'work_mode' => 'office',
+            ])
+            ->assertForbidden();
+        $this->actingAs($empUser)
+            ->put(route('attendance.records.update', $rec1), [
+                'attendance_date' => '2026-08-03',
+                'check_in_at' => '09:30',
+                'work_mode' => 'office',
+            ])
+            ->assertForbidden();
+
+        // Check-out earlier than check-in rejected (422)
+        $this->actingAs($admin)
+            ->patchJson("/api/attendance-app/v1/admin/attendance/{$rec1->id}", [
+                'attendance_date' => '2026-08-03',
+                'check_in_at' => '10:00',
+                'check_out_at' => '09:00',
+                'work_mode' => 'office',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'ATTENDANCE_RULE_REJECTED');
+
+        // Super Admin edits rec1 via API to on-time 09:30 -> 18:00 -> clears late flag, computes 510 min, reverses pending leave deduction!
+        $this->actingAs($admin)
+            ->patchJson("/api/attendance-app/v1/admin/attendance/{$rec1->id}", [
+                'attendance_date' => '2026-08-03',
+                'check_in_at' => '09:30',
+                'check_out_at' => '18:00',
+                'work_mode' => 'office',
+                'status' => 'closed',
+                'reason' => 'Corrected gate entry',
+            ])
+            ->assertOk()
+            ->assertJsonPath('record.is_late', false)
+            ->assertJsonPath('record.late_minutes', 0)
+            ->assertJsonPath('record.worked_minutes', 510)
+            ->assertJsonPath('record.status', 'closed');
+
+        $this->assertEquals(0.0, (float) LeaveDeduction::where('employee_id', $emp->id)->sum('days'));
+
+        // Super Admin edits rec2 via HRMS web route to regularized (exempt from late)
+        $this->actingAs($admin)
+            ->put(route('attendance.records.update', $rec2), [
+                'attendance_date' => '2026-08-04',
+                'check_in_at' => '10:50',
+                'check_out_at' => '19:00',
+                'work_mode' => 'office',
+                'status' => 'regularized',
+                'reason' => 'Client morning visit',
+            ])
+            ->assertSessionHas('status');
+
+        $fresh2 = $rec2->fresh();
+        $this->assertSame('regularized', $fresh2->status);
+        $this->assertFalse($fresh2->is_late);
+        $this->assertSame(490, $fresh2->worked_minutes);
     }
 
     private function fakeJpeg(): UploadedFile

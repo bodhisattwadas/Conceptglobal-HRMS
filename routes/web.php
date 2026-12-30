@@ -133,6 +133,9 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->
 
     Route::prefix('attendance')->name('attendance.')->group(function (): void {
         Route::post('/records', [AttendanceController::class, 'storeRecord'])->name('records.store');
+        Route::put('/records/{record}', [AttendanceController::class, 'updateRecord'])
+            ->whereNumber('record')
+            ->name('records.update');
         Route::delete('/records/{record}', [AttendanceController::class, 'destroyRecord'])
             ->whereNumber('record')
             ->name('records.destroy');

@@ -255,6 +255,171 @@ class AttendanceWriter
     }
 
     /**
+     * Update an attendance record (Super Admin only), recalculating worked minutes, late status,
+     * and monthly late-arrival leave/payroll deductions with full audit logging.
+     */
+    public function updateRecord(
+        AttendanceRecord $record,
+        User $actor,
+        string $attendanceDate,
+        string $checkInInput,
+        ?string $checkOutInput,
+        string $workMode,
+        ?string $status = null,
+        ?string $reason = null,
+        ?Request $request = null,
+    ): AttendanceRecord {
+        return DB::transaction(function () use (
+            $record,
+            $actor,
+            $attendanceDate,
+            $checkInInput,
+            $checkOutInput,
+            $workMode,
+            $status,
+            $reason,
+            $request
+        ): AttendanceRecord {
+            /** @var AttendanceRecord $locked */
+            $locked = AttendanceRecord::query()
+                ->with('employee.workInformation')
+                ->whereKey($record->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $employee = $locked->employee;
+            $timezone = $employee
+                ? $this->lateArrival->resolveTimezone($employee)
+                : (string) config('app.timezone', 'Asia/Kolkata');
+
+            $normalizedDate = Carbon::parse($attendanceDate, $timezone)->toDateString();
+            $checkInAt = $this->parseDateTimeInTimezone($checkInInput, $normalizedDate, $timezone);
+            $checkOutAt = ($checkOutInput !== null && trim($checkOutInput) !== '')
+                ? $this->parseDateTimeInTimezone($checkOutInput, $normalizedDate, $timezone)
+                : null;
+
+            if ($checkOutAt !== null && $checkOutAt->lt($checkInAt)) {
+                throw new AttendanceAppException(
+                    'ATTENDANCE_RULE_REJECTED',
+                    'Check-out time cannot be earlier than check-in time.',
+                    422
+                );
+            }
+
+            if ($employee !== null && $locked->attendance_date?->toDateString() !== $normalizedDate) {
+                $conflict = AttendanceRecord::query()
+                    ->where('employee_id', $employee->id)
+                    ->whereDate('attendance_date', $normalizedDate)
+                    ->whereKeyNot($locked->id)
+                    ->where('status', '!=', 'cancelled')
+                    ->exists();
+
+                if ($conflict) {
+                    throw new AttendanceAppException(
+                        'DUPLICATE_PUNCH',
+                        "Another attendance record already exists for {$normalizedDate}.",
+                        409
+                    );
+                }
+            }
+
+            $allowedStatuses = ['open', 'closed', 'regularized', 'cancelled'];
+            $requestedStatus = ($status !== null && in_array($status, $allowedStatuses, true)) ? $status : null;
+
+            if ($requestedStatus === null || in_array($requestedStatus, ['open', 'closed'], true)) {
+                $resolvedStatus = $checkOutAt !== null ? 'closed' : 'open';
+            } else {
+                $resolvedStatus = $requestedStatus;
+            }
+
+            $workedMinutes = $checkOutAt !== null
+                ? max(0, (int) $checkInAt->diffInMinutes($checkOutAt, false))
+                : 0;
+
+            $oldBillingMonth = ($locked->check_in_at ?? $locked->attendance_date)
+                ?->copy()
+                ->timezone($timezone)
+                ->format('Y-m');
+
+            $oldSnapshot = [
+                'attendance_date' => $locked->attendance_date?->toDateString(),
+                'check_in_at' => $locked->check_in_at?->toIso8601String(),
+                'check_out_at' => $locked->check_out_at?->toIso8601String(),
+                'worked_minutes' => (int) $locked->worked_minutes,
+                'work_mode' => $locked->work_mode,
+                'is_late' => (bool) $locked->is_late,
+                'late_minutes' => (int) $locked->late_minutes,
+                'arrival_status' => $locked->arrival_status,
+                'status' => $locked->status,
+            ];
+
+            if ($resolvedStatus === 'regularized') {
+                $isLate = false;
+                $lateMinutes = 0;
+                $arrivalStatus = $workMode === 'wfh' ? 'wfh' : 'on_time';
+            } elseif ($employee !== null) {
+                $evaluation = $this->lateArrival->evaluate($checkInAt, $employee, $workMode);
+                $isLate = (bool) $evaluation['is_late'];
+                $lateMinutes = (int) $evaluation['late_minutes'];
+                $arrivalStatus = (string) $evaluation['arrival_status'];
+            } else {
+                $isLate = false;
+                $lateMinutes = 0;
+                $arrivalStatus = $workMode === 'wfh' ? 'wfh' : 'on_time';
+            }
+
+            $locked->update([
+                'attendance_date' => $normalizedDate,
+                'check_in_at' => $checkInAt,
+                'check_out_at' => $checkOutAt,
+                'worked_minutes' => $workedMinutes,
+                'work_mode' => $workMode,
+                'is_late' => $isLate,
+                'late_minutes' => $lateMinutes,
+                'arrival_status' => $arrivalStatus,
+                'status' => $resolvedStatus,
+            ]);
+
+            $updated = $locked->fresh(['employee.workInformation', 'captures']);
+            $newBillingMonth = $checkInAt->copy()->timezone($timezone)->format('Y-m');
+
+            if ($employee !== null) {
+                $monthsToSync = array_values(array_unique(array_filter([$oldBillingMonth, $newBillingMonth])));
+                foreach ($monthsToSync as $billingMonth) {
+                    $this->absenceDeduction->syncLateArrivalPenaltiesForMonth($employee, $billingMonth);
+                }
+            }
+
+            $this->audit->log('attendance.record.updated', $updated, $oldSnapshot, [
+                'attendance_date' => $updated->attendance_date?->toDateString(),
+                'check_in_at' => $updated->check_in_at?->toIso8601String(),
+                'check_out_at' => $updated->check_out_at?->toIso8601String(),
+                'worked_minutes' => (int) $updated->worked_minutes,
+                'work_mode' => $updated->work_mode,
+                'is_late' => (bool) $updated->is_late,
+                'late_minutes' => (int) $updated->late_minutes,
+                'arrival_status' => $updated->arrival_status,
+                'status' => $updated->status,
+                'reason' => $reason !== null && trim($reason) !== '' ? trim($reason) : null,
+                'updated_by_user_id' => $actor->id,
+            ], $request);
+
+            return $updated;
+        }, 3);
+    }
+
+    private function parseDateTimeInTimezone(string $value, string $attendanceDate, string $timezone): Carbon
+    {
+        $trimmed = trim($value);
+
+        if (preg_match('/^\d{1,2}:\d{2}(:\d{2})?$/', $trimmed) === 1) {
+            return Carbon::parse($attendanceDate.' '.$trimmed, $timezone)->timezone(config('app.timezone', $timezone));
+        }
+
+        return Carbon::parse($trimmed, $timezone)->timezone(config('app.timezone', $timezone));
+    }
+
+    /**
      * Safely delete an attendance record (Super Admin only), removing linked capture records/files,
      * preserving audit history, and reconciling monthly late-arrival penalties.
      */
