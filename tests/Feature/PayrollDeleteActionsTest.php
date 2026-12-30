@@ -155,12 +155,12 @@ class PayrollDeleteActionsTest extends TestCase
         ]);
     }
 
-    public function test_super_admin_can_delete_and_bulk_delete_eligible_loans_and_cancel_then_delete_approved_unpaid_loan(): void
+    public function test_super_admin_can_delete_and_bulk_delete_eligible_loans_including_approved_unpaid_and_cancelled(): void
     {
         $admin = User::factory()->create(['access_level' => 'super_admin']);
         [, $employee] = $this->createEmployeeWithUser('loan-admin-target@example.test', 'Loan', 'Target');
 
-        foreach (['draft', 'submitted', 'refused', 'cancelled'] as $status) {
+        foreach (['draft', 'submitted', 'approved', 'refused', 'cancelled'] as $status) {
             $loan = $this->createLoan($employee, $status);
 
             $this->actingAs($admin)
@@ -176,8 +176,8 @@ class PayrollDeleteActionsTest extends TestCase
             ]);
         }
 
-        // Bulk delete covers draft, submitted, refused, cancelled with zero repayments
-        $bulkLoans = collect(['draft', 'submitted', 'refused', 'cancelled'])
+        // Bulk delete covers draft, submitted, approved, refused, cancelled with zero repayments
+        $bulkLoans = collect(['draft', 'submitted', 'approved', 'refused', 'cancelled'])
             ->map(fn (string $status): EmployeeLoan => $this->createLoan($employee, $status));
 
         $this->actingAs($admin)
@@ -189,24 +189,14 @@ class PayrollDeleteActionsTest extends TestCase
             $this->assertSoftDeleted('employee_loans', ['id' => $loan->id]);
         }
 
-        // Approved unpaid loan: blocked initially, then cancelled -> deleted
-        $approvedUnpaid = $this->createLoan($employee, 'approved', 5000, 0);
+        // Cancelled loan with prior test repayment can also be deleted by super admin
+        $cancelledWithPaidInstallment = $this->createLoan($employee, 'cancelled', 4000, 250);
 
         $this->actingAs($admin)
-            ->delete(route('loans.destroy', $approvedUnpaid))
-            ->assertSessionHasErrors('loan');
-        $this->assertNotSoftDeleted('employee_loans', ['id' => $approvedUnpaid->id]);
-
-        $this->actingAs($admin)
-            ->post(route('loans.cancel', $approvedUnpaid))
-            ->assertSessionHas('status', 'Loan cancelled.');
-        $this->assertSame('cancelled', $approvedUnpaid->fresh()->status);
-
-        $this->actingAs($admin)
-            ->delete(route('loans.destroy', $approvedUnpaid))
+            ->delete(route('loans.destroy', $cancelledWithPaidInstallment))
             ->assertRedirect(route('loans.index'))
             ->assertSessionHas('status', 'Loan deleted.');
-        $this->assertSoftDeleted('employee_loans', ['id' => $approvedUnpaid->id]);
+        $this->assertSoftDeleted('employee_loans', ['id' => $cancelledWithPaidInstallment->id]);
     }
 
     public function test_loans_with_repayments_or_paid_status_are_blocked_from_single_and_bulk_delete(): void
@@ -216,15 +206,9 @@ class PayrollDeleteActionsTest extends TestCase
 
         $approvedPartial = $this->createLoan($employee, 'approved', 4000, 500);
         $paidLoan = $this->createLoan($employee, 'paid', 4000, 4000);
-        $cancelledWithPaidInstallment = $this->createLoan($employee, 'cancelled', 4000, 0);
-        $cancelledWithPaidInstallment->installments()->firstOrFail()->update([
-            'paid_amount' => 250,
-            'remaining_amount' => 1750,
-            'status' => 'partial',
-        ]);
         $eligibleDraft = $this->createLoan($employee, 'draft', 2000, 0);
 
-        foreach ([$approvedPartial, $paidLoan, $cancelledWithPaidInstallment] as $blockedLoan) {
+        foreach ([$approvedPartial, $paidLoan] as $blockedLoan) {
             $this->actingAs($admin)
                 ->delete(route('loans.destroy', $blockedLoan))
                 ->assertSessionHasErrors('loan');
@@ -237,7 +221,7 @@ class PayrollDeleteActionsTest extends TestCase
         }
     }
 
-    public function test_employee_loan_delete_is_restricted_to_own_draft_and_blocks_idor(): void
+    public function test_employee_loan_delete_is_restricted_to_own_unpaid_draft_refused_or_cancelled_and_blocks_idor(): void
     {
         [$employeeUser, $employee] = $this->createEmployeeWithUser('loan-owner@example.test', 'Loan', 'Owner');
         [, $peer] = $this->createEmployeeWithUser('loan-peer@example.test', 'Loan', 'Peer');
@@ -247,20 +231,23 @@ class PayrollDeleteActionsTest extends TestCase
         $ownApproved = $this->createLoan($employee, 'approved');
         $ownRefused = $this->createLoan($employee, 'refused');
         $ownCancelled = $this->createLoan($employee, 'cancelled');
+        $ownCancelledPaid = $this->createLoan($employee, 'cancelled', 4000, 200);
         $peerDraft = $this->createLoan($peer, 'draft');
 
         $this->actingAs($employeeUser);
 
-        foreach ([$ownSubmitted, $ownApproved, $ownRefused, $ownCancelled, $peerDraft] as $forbiddenLoan) {
+        foreach ([$ownSubmitted, $ownApproved, $ownCancelledPaid, $peerDraft] as $forbiddenLoan) {
             $this->delete(route('loans.destroy', $forbiddenLoan))->assertForbidden();
             $this->assertNotSoftDeleted('employee_loans', ['id' => $forbiddenLoan->id]);
         }
 
-        $this->delete(route('loans.destroy', $ownDraft))
-            ->assertRedirect(route('loans.index'))
-            ->assertSessionHas('status', 'Loan deleted.');
+        foreach ([$ownDraft, $ownRefused, $ownCancelled] as $deletableLoan) {
+            $this->delete(route('loans.destroy', $deletableLoan))
+                ->assertRedirect(route('loans.index'))
+                ->assertSessionHas('status', 'Loan deleted.');
 
-        $this->assertSoftDeleted('employee_loans', ['id' => $ownDraft->id]);
+            $this->assertSoftDeleted('employee_loans', ['id' => $deletableLoan->id]);
+        }
     }
 
     public function test_loans_index_and_show_render_delete_buttons_according_to_role_status_and_repayment_state(): void
@@ -271,12 +258,16 @@ class PayrollDeleteActionsTest extends TestCase
         $draftLoan = $this->createLoan($employee, 'draft');
         $submittedLoan = $this->createLoan($employee, 'submitted');
         $approvedLoan = $this->createLoan($employee, 'approved');
+        $approvedPaidLoan = $this->createLoan($employee, 'approved', 4000, 500);
+        $cancelledLoan = $this->createLoan($employee, 'cancelled');
 
         $adminIndex = $this->actingAs($admin)->get(route('loans.index'))->assertOk();
         $adminIndex
             ->assertSee('action="'.route('loans.destroy', $draftLoan).'"', false)
             ->assertSee('action="'.route('loans.destroy', $submittedLoan).'"', false)
-            ->assertDontSee('action="'.route('loans.destroy', $approvedLoan).'"', false)
+            ->assertSee('action="'.route('loans.destroy', $approvedLoan).'"', false)
+            ->assertSee('action="'.route('loans.destroy', $cancelledLoan).'"', false)
+            ->assertDontSee('action="'.route('loans.destroy', $approvedPaidLoan).'"', false)
             ->assertSee('id="loan-bulk-delete-btn"', false);
 
         $this->actingAs($admin)->get(route('loans.show', $submittedLoan))
@@ -285,11 +276,16 @@ class PayrollDeleteActionsTest extends TestCase
 
         $this->actingAs($admin)->get(route('loans.show', $approvedLoan))
             ->assertOk()
-            ->assertDontSee('action="'.route('loans.destroy', $approvedLoan).'"', false);
+            ->assertSee('action="'.route('loans.destroy', $approvedLoan).'"', false);
+
+        $this->actingAs($admin)->get(route('loans.show', $approvedPaidLoan))
+            ->assertOk()
+            ->assertDontSee('action="'.route('loans.destroy', $approvedPaidLoan).'"', false);
 
         $employeeIndex = $this->actingAs($employeeUser)->get(route('loans.index'))->assertOk();
         $employeeIndex
             ->assertSee('action="'.route('loans.destroy', $draftLoan).'"', false)
+            ->assertSee('action="'.route('loans.destroy', $cancelledLoan).'"', false)
             ->assertDontSee('action="'.route('loans.destroy', $submittedLoan).'"', false)
             ->assertDontSee('action="'.route('loans.destroy', $approvedLoan).'"', false)
             ->assertDontSee('id="loan-bulk-delete-btn"', false);
@@ -297,6 +293,10 @@ class PayrollDeleteActionsTest extends TestCase
         $this->actingAs($employeeUser)->get(route('loans.show', $draftLoan))
             ->assertOk()
             ->assertSee('action="'.route('loans.destroy', $draftLoan).'"', false);
+
+        $this->actingAs($employeeUser)->get(route('loans.show', $cancelledLoan))
+            ->assertOk()
+            ->assertSee('action="'.route('loans.destroy', $cancelledLoan).'"', false);
 
         $this->actingAs($employeeUser)->get(route('loans.show', $submittedLoan))
             ->assertOk()

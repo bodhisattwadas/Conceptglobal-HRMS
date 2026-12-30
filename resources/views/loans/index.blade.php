@@ -50,14 +50,16 @@
             @php
                 $hasPaid = (float) $loan->total_paid_amount > 0 || (float) ($loan->paid_installments_sum ?? 0) > 0;
                 $canBulkDeleteRow = ($canManageLoans ?? false)
-                    && in_array($loan->status, ['draft', 'submitted', 'refused', 'cancelled'], true)
-                    && ! $hasPaid;
+                    && (
+                        $loan->status === 'cancelled'
+                        || (in_array($loan->status, ['draft', 'submitted', 'approved', 'refused'], true) && ! $hasPaid)
+                    );
                 $canMutateRow = ($canManageLoans ?? false)
                     || (auth()->user()?->employee && (int) $loan->employee_id === (int) auth()->user()->employee->id);
-                $canDeleteRow = $canMutateRow && ! $hasPaid && (
+                $canDeleteRow = $canMutateRow && (
                     ($canManageLoans ?? false)
-                        ? in_array($loan->status, ['draft', 'submitted', 'refused', 'cancelled'], true)
-                        : $loan->status === 'draft'
+                        ? ($loan->status === 'cancelled' || (in_array($loan->status, ['draft', 'submitted', 'approved', 'refused'], true) && ! $hasPaid))
+                        : (in_array($loan->status, ['draft', 'refused', 'cancelled'], true) && ! $hasPaid)
                 );
             @endphp
             <tr>

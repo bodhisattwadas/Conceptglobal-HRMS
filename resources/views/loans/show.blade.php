@@ -6,10 +6,10 @@
         $canMutateLoan = ($canManageLoans ?? false) || (auth()->user()?->employee && (int) $loan->employee_id === (int) auth()->user()->employee->id);
         $hasPaidInstallments = (float) $loan->total_paid_amount > 0
             || $loan->installments->contains(fn ($installment) => (float) $installment->paid_amount > 0);
-        $canDeleteLoan = $canMutateLoan && ! $hasPaidInstallments && (
+        $canDeleteLoan = $canMutateLoan && (
             ($canManageLoans ?? false)
-                ? in_array($loan->status, ['draft', 'submitted', 'refused', 'cancelled'], true)
-                : $loan->status === 'draft'
+                ? ($loan->status === 'cancelled' || (in_array($loan->status, ['draft', 'submitted', 'approved', 'refused'], true) && ! $hasPaidInstallments))
+                : (in_array($loan->status, ['draft', 'refused', 'cancelled'], true) && ! $hasPaidInstallments)
         );
     @endphp
     <div class="loan-title">Request for Loans / Advance against Salary / {{ $loan->loan_number }}</div>

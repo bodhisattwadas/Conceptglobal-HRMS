@@ -150,12 +150,16 @@ class LoanController extends Controller
                         fn (EmployeeLoanInstallment $installment): bool => (float) $installment->paid_amount > 0
                     );
 
-                return ! in_array($loan->status, ['draft', 'submitted', 'refused', 'cancelled'], true) || $hasPaidInstallments;
+                if ($loan->status === 'cancelled') {
+                    return false;
+                }
+
+                return ! in_array($loan->status, ['draft', 'submitted', 'approved', 'refused'], true) || $hasPaidInstallments;
             });
 
             if ($blocked->isNotEmpty()) {
                 throw ValidationException::withMessages([
-                    'loan_ids' => 'Only draft, submitted, refused, or cancelled loans with zero recorded repayments can be deleted.',
+                    'loan_ids' => 'Only cancelled loans, or draft, submitted, approved, or refused loans with zero recorded repayments, can be deleted.',
                 ]);
             }
 
@@ -428,13 +432,16 @@ class LoanController extends Controller
                 );
 
             if ($canManageLoans) {
-                if (! in_array($locked->status, ['draft', 'submitted', 'refused', 'cancelled'], true) || $hasPaidInstallments) {
+                $canDelete = $locked->status === 'cancelled'
+                    || (in_array($locked->status, ['draft', 'submitted', 'approved', 'refused'], true) && ! $hasPaidInstallments);
+
+                if (! $canDelete) {
                     throw ValidationException::withMessages([
-                        'loan' => 'Only draft, submitted, refused, or cancelled loans with zero recorded repayments can be deleted. Cancel an approved unpaid loan first if you want to remove it.',
+                        'loan' => 'Only cancelled loans, or draft, submitted, approved, or refused loans with zero recorded repayments, can be deleted.',
                     ]);
                 }
-            } elseif ($locked->status !== 'draft' || $hasPaidInstallments) {
-                abort(403, 'Only draft loans can be deleted.');
+            } elseif (! in_array($locked->status, ['draft', 'refused', 'cancelled'], true) || $hasPaidInstallments) {
+                abort(403, 'Only unpaid draft, refused, or cancelled loans can be deleted.');
             }
 
             $oldValues = [

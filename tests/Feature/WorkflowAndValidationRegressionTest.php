@@ -100,12 +100,7 @@ class WorkflowAndValidationRegressionTest extends TestCase
         $this->actingAs($admin)->post(route('loans.refuse', $selfSubmittedLoan))
             ->assertSessionHasErrors('status');
 
-        // Bulk delete rejects approved loans; accepts draft/cancelled with zero payments
-        $this->actingAs($admin)->post(route('loans.bulk-delete'), [
-            'loan_ids' => [$selfSubmittedLoan->id],
-        ])->assertSessionHasErrors('loan_ids');
-        $this->assertNotSoftDeleted('employee_loans', ['id' => $selfSubmittedLoan->id]);
-
+        // Bulk delete accepts draft loans with zero payments
         $this->actingAs($admin)->post(route('loans.bulk-delete'), [
             'loan_ids' => [$draftLoan->id],
         ])->assertRedirect();
