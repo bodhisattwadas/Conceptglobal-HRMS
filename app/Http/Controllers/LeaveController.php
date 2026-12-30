@@ -369,6 +369,380 @@ class LeaveController extends Controller
         ]);
     }
 
+    public function editRequest(Request $request, LeaveRequest $leaveRequest): View
+    {
+        abort_if($leaveRequest->isWorkFromHome(), 404);
+
+        $user = $request->user();
+        $isSuperAdmin = $user?->isSuperAdmin() ?? false;
+        $ownEmployee = null;
+
+        if (! $isSuperAdmin) {
+            $ownEmployee = $user?->employee?->loadMissing('workInformation');
+            abort_unless($ownEmployee && (int) $leaveRequest->employee_id === (int) $ownEmployee->id, 403);
+            abort_unless(in_array($leaveRequest->status, ['draft', 'to_approve'], true), 403, 'Only draft or pending leave requests can be edited.');
+        }
+
+        $leaveRequest->loadMissing('employee', 'leaveType', 'company');
+        $year = $this->leaveBalance->financialYearForDate($leaveRequest->from_date ?? $this->businessNow());
+
+        if (! $isSuperAdmin && $ownEmployee) {
+            $employees = collect([$ownEmployee]);
+            $ownCompanyId = $ownEmployee->workInformation?->company_id;
+            $companies = $ownCompanyId
+                ? Company::whereKey($ownCompanyId)->orderBy('name')->get()
+                : collect();
+        } else {
+            $employees = Employee::with('workInformation')
+                ->where(fn ($query) => $query->active()->orWhereKey($leaveRequest->employee_id))
+                ->orderBy('first_name')
+                ->orderBy('last_name')
+                ->get();
+            $companies = Company::orderBy('name')->get();
+        }
+
+        $types = LeaveType::query()
+            ->where(fn ($query) => $query->whereNull('code')->where('name', '!=', 'Work From Home'))
+            ->orWhere(fn ($query) => $query->whereNotNull('code')->where('code', '!=', LeaveType::WORK_FROM_HOME_CODE))
+            ->orderBy('name')
+            ->get();
+
+        return view('leaves.edit-request', [
+            'leaveRequest' => $leaveRequest,
+            'employees' => $employees,
+            'employeeBalances' => $employees->mapWithKeys(fn (Employee $employee) => [
+                $employee->id => $this->employeeBalanceRow(
+                    $employee,
+                    $year,
+                    $employee->id === $leaveRequest->employee_id ? $leaveRequest : null
+                ),
+            ]),
+            'year' => $year,
+            'types' => $types,
+            'companies' => $companies,
+            'settings' => $this->leaveSettings(),
+            'isSuperAdmin' => $isSuperAdmin,
+        ]);
+    }
+
+    public function updateRequest(Request $request, LeaveRequest $leaveRequest): RedirectResponse
+    {
+        abort_if($leaveRequest->isWorkFromHome(), 404);
+
+        $user = $request->user();
+        $isSuperAdmin = $user?->isSuperAdmin() ?? false;
+        $ownEmployee = null;
+
+        if (! $isSuperAdmin) {
+            $ownEmployee = $user?->employee?->loadMissing('workInformation');
+            abort_unless($ownEmployee && (int) $leaveRequest->employee_id === (int) $ownEmployee->id, 403);
+            abort_unless(in_array($leaveRequest->status, ['draft', 'to_approve'], true), 403, 'Only draft or pending leave requests can be edited.');
+        }
+
+        $data = $request->validate([
+            'employee_id' => $isSuperAdmin ? ['required', 'exists:employees,id'] : ['nullable'],
+            'leave_type_id' => ['required', 'exists:leave_types,id'],
+            'company_id' => $isSuperAdmin ? ['nullable', 'exists:companies,id'] : ['nullable'],
+            'from_date' => ['required', 'date'],
+            'to_date' => ['required', 'date', 'after_or_equal:from_date'],
+            'description' => ['nullable', 'string'],
+        ]);
+
+        if (! $isSuperAdmin && $ownEmployee) {
+            $data['employee_id'] = $ownEmployee->id;
+            $data['company_id'] = $ownEmployee->workInformation?->company_id;
+        }
+
+        $leaveType = LeaveType::findOrFail($data['leave_type_id']);
+        if ($leaveType->isWorkFromHome()) {
+            throw ValidationException::withMessages([
+                'leave_type_id' => 'Use the Work From Home module to update this request.',
+            ]);
+        }
+
+        $timezone = $this->businessTimezone();
+        $fromCarbon = Carbon::parse($data['from_date'], $timezone)->startOfDay();
+        $toCarbon = Carbon::parse($data['to_date'], $timezone)->startOfDay();
+        $fromDate = $fromCarbon->toDateString();
+        $toDate = $toCarbon->toDateString();
+
+        $weekendErrors = [];
+        if ($fromCarbon->isWeekend()) {
+            $weekendErrors['from_date'] = 'Saturdays and Sundays are excluded from leave requests. Please select a weekday (Monday to Friday).';
+        }
+        if ($toCarbon->isWeekend()) {
+            $weekendErrors['to_date'] = 'Saturdays and Sundays are excluded from leave requests. Please select a weekday (Monday to Friday).';
+        }
+        if ($weekendErrors !== []) {
+            throw ValidationException::withMessages($weekendErrors);
+        }
+
+        $days = $this->durationDays($fromDate, $toDate);
+        if ($days <= 0) {
+            throw ValidationException::withMessages([
+                'from_date' => 'Please select at least one working day (Monday to Friday). Saturdays and Sundays are excluded from leave requests.',
+            ]);
+        }
+
+        $year = $this->leaveBalance->financialYearForDate($fromCarbon);
+
+        DB::transaction(function () use ($request, $leaveRequest, $isSuperAdmin, $ownEmployee, $data, $leaveType, $fromDate, $toDate, $days, $year): void {
+            $locked = LeaveRequest::query()->lockForUpdate()->findOrFail($leaveRequest->id);
+            abort_if($locked->isWorkFromHome(), 404);
+
+            if (! $isSuperAdmin) {
+                abort_unless($ownEmployee && (int) $locked->employee_id === (int) $ownEmployee->id, 403);
+                abort_unless(in_array($locked->status, ['draft', 'to_approve'], true), 403, 'Only draft or pending leave requests can be edited.');
+            }
+
+            $employee = Employee::query()->lockForUpdate()->findOrFail($data['employee_id']);
+
+            $hasLeaveOverlap = LeaveRequest::query()
+                ->where('employee_id', $employee->id)
+                ->whereKeyNot($locked->id)
+                ->whereIn('status', ['to_approve', 'approved'])
+                ->whereDate('from_date', '<=', $toDate)
+                ->whereDate('to_date', '>=', $fromDate)
+                ->exists();
+
+            if ($hasLeaveOverlap) {
+                throw ValidationException::withMessages([
+                    'from_date' => 'These dates overlap an existing pending or approved leave or Work From Home request.',
+                ]);
+            }
+
+            $hasWfhDayOverlap = WorkFromHomeDay::query()
+                ->where('employee_id', $employee->id)
+                ->whereIn('status', ['intimated', 'to_approve', 'approved'])
+                ->whereDate('wfh_date', '>=', $fromDate)
+                ->whereDate('wfh_date', '<=', $toDate)
+                ->exists();
+
+            if ($hasWfhDayOverlap) {
+                throw ValidationException::withMessages([
+                    'from_date' => 'These dates overlap an existing Work From Home request.',
+                ]);
+            }
+
+            $remaining = $this->remainingLeaveDays($employee, $year, $locked);
+
+            if ($leaveType->is_paid && $days > $remaining) {
+                throw ValidationException::withMessages([
+                    'from_date' => "This employee has only {$remaining} leave day(s) remaining for {$this->leaveBalance->financialYearLabel($year)}.",
+                ]);
+            }
+
+            $oldValues = [
+                'employee_id' => $locked->employee_id,
+                'leave_type_id' => $locked->leave_type_id,
+                'company_id' => $locked->company_id,
+                'from_date' => $locked->from_date?->toDateString(),
+                'to_date' => $locked->to_date?->toDateString(),
+                'duration_days' => (float) $locked->duration_days,
+                'description' => $locked->description,
+                'status' => $locked->status,
+            ];
+
+            $locked->update([
+                'employee_id' => $employee->id,
+                'leave_type_id' => $leaveType->id,
+                'company_id' => $data['company_id'] ?? null,
+                'from_date' => $fromDate,
+                'to_date' => $toDate,
+                'duration_days' => $days,
+                'duration_hours' => $days * 8,
+                'remaining_legal_leaves' => $leaveType->is_paid ? max(0, $remaining - ($locked->status === 'approved' ? $days : 0)) : $remaining,
+                'description' => $data['description'] ?? null,
+            ]);
+
+            $this->auditLogger->log(
+                'leave.updated',
+                $locked,
+                $oldValues,
+                [
+                    'employee_id' => $locked->employee_id,
+                    'leave_type_id' => $locked->leave_type_id,
+                    'company_id' => $locked->company_id,
+                    'from_date' => $fromDate,
+                    'to_date' => $toDate,
+                    'duration_days' => $days,
+                    'description' => $locked->description,
+                    'status' => $locked->status,
+                ],
+                $request
+            );
+        });
+
+        return redirect()->route('leaves.requests.show', $leaveRequest)->with('status', 'Leave request updated.');
+    }
+
+    public function submitRequest(Request $request, LeaveRequest $leaveRequest): RedirectResponse
+    {
+        abort_if($leaveRequest->isWorkFromHome(), 404);
+
+        $user = $request->user();
+        $isSuperAdmin = $user?->isSuperAdmin() ?? false;
+        $ownEmployee = null;
+
+        if (! $isSuperAdmin) {
+            $ownEmployee = $user?->employee;
+            abort_unless($ownEmployee && (int) $leaveRequest->employee_id === (int) $ownEmployee->id, 403);
+            abort_unless($leaveRequest->status === 'draft', 403, 'Only draft leave requests can be submitted.');
+        }
+
+        $settings = $this->leaveSettings();
+        $timezone = $this->businessTimezone();
+
+        DB::transaction(function () use ($request, $leaveRequest, $isSuperAdmin, $ownEmployee, $settings, $timezone): void {
+            $locked = LeaveRequest::query()->with('leaveType')->lockForUpdate()->findOrFail($leaveRequest->id);
+            abort_if($locked->isWorkFromHome(), 404);
+
+            if (! $isSuperAdmin) {
+                abort_unless($ownEmployee && (int) $locked->employee_id === (int) $ownEmployee->id, 403);
+                abort_unless($locked->status === 'draft', 403, 'Only draft leave requests can be submitted.');
+            } elseif ($locked->status !== 'draft') {
+                throw ValidationException::withMessages([
+                    'leave' => "Only draft leave requests can be submitted (current status: {$locked->status}).",
+                ]);
+            }
+
+            if ($locked->leaveType?->isWorkFromHome()) {
+                throw ValidationException::withMessages([
+                    'leave_type_id' => 'Use the Work From Home module to submit this request.',
+                ]);
+            }
+
+            $employee = Employee::query()->lockForUpdate()->findOrFail($locked->employee_id);
+
+            $fromCarbon = Carbon::parse($locked->from_date->toDateString(), $timezone)->startOfDay();
+            $toCarbon = Carbon::parse($locked->to_date->toDateString(), $timezone)->startOfDay();
+            $fromDate = $fromCarbon->toDateString();
+            $toDate = $toCarbon->toDateString();
+
+            $weekendErrors = [];
+            if ($fromCarbon->isWeekend()) {
+                $weekendErrors['from_date'] = 'Saturdays and Sundays are excluded from leave requests. Please select a weekday (Monday to Friday).';
+            }
+            if ($toCarbon->isWeekend()) {
+                $weekendErrors['to_date'] = 'Saturdays and Sundays are excluded from leave requests. Please select a weekday (Monday to Friday).';
+            }
+            if ($weekendErrors !== []) {
+                throw ValidationException::withMessages($weekendErrors);
+            }
+
+            $days = $this->durationDays($fromDate, $toDate);
+            if ($days <= 0) {
+                throw ValidationException::withMessages([
+                    'from_date' => 'Please select at least one working day (Monday to Friday). Saturdays and Sundays are excluded from leave requests.',
+                ]);
+            }
+
+            $hasLeaveOverlap = LeaveRequest::query()
+                ->where('employee_id', $employee->id)
+                ->whereKeyNot($locked->id)
+                ->whereIn('status', ['to_approve', 'approved'])
+                ->whereDate('from_date', '<=', $toDate)
+                ->whereDate('to_date', '>=', $fromDate)
+                ->exists();
+
+            if ($hasLeaveOverlap) {
+                throw ValidationException::withMessages([
+                    'from_date' => 'These dates overlap an existing pending or approved leave or Work From Home request.',
+                ]);
+            }
+
+            $hasWfhDayOverlap = WorkFromHomeDay::query()
+                ->where('employee_id', $employee->id)
+                ->whereIn('status', ['intimated', 'to_approve', 'approved'])
+                ->whereDate('wfh_date', '>=', $fromDate)
+                ->whereDate('wfh_date', '<=', $toDate)
+                ->exists();
+
+            if ($hasWfhDayOverlap) {
+                throw ValidationException::withMessages([
+                    'from_date' => 'These dates overlap an existing Work From Home request.',
+                ]);
+            }
+
+            $year = $this->leaveBalance->financialYearForDate($fromCarbon);
+            $remaining = $this->remainingLeaveDays($employee, $year, $locked);
+
+            if ($locked->leaveType?->is_paid && $days > $remaining) {
+                throw ValidationException::withMessages([
+                    'from_date' => "This employee has only {$remaining} leave day(s) remaining for {$this->leaveBalance->financialYearLabel($year)}.",
+                ]);
+            }
+
+            $newStatus = $settings->approval_required ? 'to_approve' : 'approved';
+            $now = $this->businessNow();
+
+            $locked->update([
+                'duration_days' => $days,
+                'duration_hours' => $days * 8,
+                'remaining_legal_leaves' => $locked->leaveType?->is_paid ? max(0, $remaining - ($newStatus === 'approved' ? $days : 0)) : $remaining,
+                'status' => $newStatus,
+                'requested_at' => $now,
+                'approved_at' => $newStatus === 'approved' ? $now : null,
+                'approved_by' => $newStatus === 'approved' ? $this->actorName() : null,
+                'approved_ip' => $newStatus === 'approved' ? $request->ip() : null,
+                'refused_at' => null,
+                'refused_by' => null,
+                'refused_ip' => null,
+            ]);
+
+            $this->auditLogger->log(
+                'leave.submitted',
+                $locked,
+                ['status' => 'draft'],
+                ['status' => $newStatus, 'duration_days' => $days],
+                $request
+            );
+        });
+
+        return redirect()->route('leaves.requests.show', $leaveRequest)->with('status', 'Leave request submitted.');
+    }
+
+    public function destroyRequest(Request $request, LeaveRequest $leaveRequest): RedirectResponse
+    {
+        abort_if($leaveRequest->isWorkFromHome(), 404);
+
+        $user = $request->user();
+        $isSuperAdmin = $user?->isSuperAdmin() ?? false;
+        $ownEmployee = null;
+
+        if (! $isSuperAdmin) {
+            $ownEmployee = $user?->employee;
+            abort_unless($ownEmployee && (int) $leaveRequest->employee_id === (int) $ownEmployee->id, 403);
+            abort_unless(in_array($leaveRequest->status, ['draft', 'to_approve', 'refused'], true), 403, 'Approved leave requests cannot be deleted.');
+        }
+
+        DB::transaction(function () use ($request, $leaveRequest, $isSuperAdmin, $ownEmployee): void {
+            $locked = LeaveRequest::query()->with('leaveType')->lockForUpdate()->findOrFail($leaveRequest->id);
+            abort_if($locked->isWorkFromHome(), 404);
+
+            if (! $isSuperAdmin) {
+                abort_unless($ownEmployee && (int) $locked->employee_id === (int) $ownEmployee->id, 403);
+                abort_unless(in_array($locked->status, ['draft', 'to_approve', 'refused'], true), 403, 'Approved leave requests cannot be deleted.');
+            }
+
+            $oldValues = [
+                'employee_id' => $locked->employee_id,
+                'leave_type_id' => $locked->leave_type_id,
+                'from_date' => $locked->from_date?->toDateString(),
+                'to_date' => $locked->to_date?->toDateString(),
+                'duration_days' => (float) $locked->duration_days,
+                'status' => $locked->status,
+            ];
+
+            $locked->pendingWorks()->delete();
+            $locked->delete();
+
+            $this->auditLogger->log('leave.deleted', $locked, $oldValues, null, $request);
+        });
+
+        return redirect()->route('leaves.requests')->with('status', 'Leave request deleted.');
+    }
+
     public function approve(Request $request, LeaveRequest $leaveRequest): RedirectResponse
     {
         abort_if($leaveRequest->isWorkFromHome(), 404);

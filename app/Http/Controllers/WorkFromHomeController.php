@@ -191,12 +191,20 @@ class WorkFromHomeController extends Controller
 
         $user = $request->user();
         $month = ($leaveRequest->from_date ?? $this->businessNow())->format('Y-m');
+        $canChange = $this->access->canManageAll($user) || ($this->access->canRequest($user) && $leaveRequest->employee_id === $this->access->employee($user)?->id);
+        $canManage = $this->access->canManageAll($user);
+        $canEdit = $canChange && ($canManage
+            ? in_array($leaveRequest->status, ['draft', 'to_approve', 'refused', 'approved'], true)
+            : in_array($leaveRequest->status, ['draft', 'to_approve', 'refused'], true));
+        $canDelete = $canChange && ($canManage || in_array($leaveRequest->status, ['draft', 'to_approve', 'refused'], true));
 
         return view('work-from-home.show', [
             'request' => $leaveRequest,
-            'canChange' => $this->access->canManageAll($user) || ($this->access->canRequest($user) && $leaveRequest->employee_id === $this->access->employee($user)?->id),
+            'canChange' => $canChange,
             'canApprove' => $this->access->canApproveRequest($user, $leaveRequest),
-            'canManage' => $this->access->canManageAll($user),
+            'canManage' => $canManage,
+            'canEdit' => $canEdit,
+            'canDelete' => $canDelete,
             'canRecordExcess' => $this->access->canRecordExcessAbsence($user),
             'quotaSummary' => $leaveRequest->employee ? $this->policy->quotaSummary($leaveRequest->employee, $month) : null,
         ]);
@@ -206,11 +214,16 @@ class WorkFromHomeController extends Controller
     {
         $this->authorizeWorkFromHome($leaveRequest);
         $this->access->authorizeChange($request->user(), $leaveRequest);
-        abort_unless(in_array($leaveRequest->status, ['draft', 'refused'], true), 409, 'Only draft or refused requests can be edited.');
-
         $user = $request->user();
         $canManageAll = $this->access->canManageAll($user);
-        $employees = $this->selectableEmployees($request);
+        if ($canManageAll) {
+            abort_if($leaveRequest->status === 'cancelled', 409, 'Cancelled requests cannot be edited.');
+            abort_unless(in_array($leaveRequest->status, ['draft', 'to_approve', 'refused', 'approved'], true), 409, 'Only draft, pending, refused, or approved requests can be edited.');
+        } else {
+            abort_unless(in_array($leaveRequest->status, ['draft', 'to_approve', 'refused'], true), 403, 'Approved or cancelled Work From Home requests cannot be edited.');
+        }
+
+        $employees = $this->selectableEmployees($request, $leaveRequest);
         $ownEmployee = $this->access->employee($user)?->loadMissing('workInformation');
         $companies = $canManageAll
             ? Company::orderBy('name')->get()
@@ -236,21 +249,45 @@ class WorkFromHomeController extends Controller
     {
         $this->authorizeWorkFromHome($leaveRequest);
         $this->access->authorizeChange($request->user(), $leaveRequest);
-        abort_unless(in_array($leaveRequest->status, ['draft', 'refused'], true), 409, 'Only draft or refused requests can be edited.');
+        $canManageAll = $this->access->canManageAll($request->user());
+        if ($canManageAll) {
+            abort_if($leaveRequest->status === 'cancelled', 409, 'Cancelled requests cannot be edited.');
+            abort_unless(in_array($leaveRequest->status, ['draft', 'to_approve', 'refused', 'approved'], true), 409, 'Only draft, pending, refused, or approved requests can be edited.');
+        } else {
+            abort_unless(in_array($leaveRequest->status, ['draft', 'to_approve', 'refused'], true), 403, 'Approved or cancelled Work From Home requests cannot be edited.');
+        }
+
         $data = $this->validatedRequest($request);
-        $employee = $this->authorizedEmployee($request, (int) $data['employee_id']);
-        if (! $this->access->canManageAll($request->user())) {
+        $employee = $this->authorizedEmployee($request, (int) $data['employee_id'], $leaveRequest);
+        if (! $canManageAll) {
             $data['company_id'] = $employee->workInformation?->company_id;
         }
         $this->validateBusinessRules($employee, $data, $leaveRequest);
 
-        DB::transaction(function () use ($leaveRequest, $employee, $data): void {
-            $draftDays = $this->policy->buildDraftDays($employee, $data['dates'], $leaveRequest);
-            $wfhTier = collect($draftDays)->contains('tier', 'sr_manager_approval')
-                ? 'sr_manager_approval'
-                : 'intimation';
+        DB::transaction(function () use ($request, $leaveRequest, $employee, $data, $canManageAll): void {
+            $locked = LeaveRequest::query()->lockForUpdate()->findOrFail($leaveRequest->id);
+            $this->authorizeWorkFromHome($locked);
+            if ($canManageAll) {
+                abort_if($locked->status === 'cancelled', 409, 'Cancelled requests cannot be edited.');
+                abort_unless(in_array($locked->status, ['draft', 'to_approve', 'refused', 'approved'], true), 409, 'Only draft, pending, refused, or approved requests can be edited.');
+            } else {
+                abort_unless(in_array($locked->status, ['draft', 'to_approve', 'refused'], true), 403, 'Approved or cancelled Work From Home requests cannot be edited.');
+            }
 
-            $leaveRequest->update([
+            $oldValues = [
+                'employee_id' => $locked->employee_id,
+                'company_id' => $locked->company_id,
+                'from_date' => $locked->from_date?->toDateString(),
+                'to_date' => $locked->to_date?->toDateString(),
+                'requested_dates' => $locked->requested_dates,
+                'duration_days' => (float) $locked->duration_days,
+                'description' => $locked->description,
+                'status' => $locked->status,
+                'wfh_tier' => $locked->wfh_tier,
+            ];
+
+            $now = $this->businessNow();
+            $updates = [
                 'employee_id' => $employee->id,
                 'company_id' => $data['company_id'],
                 'from_date' => $data['from_date'],
@@ -259,11 +296,88 @@ class WorkFromHomeController extends Controller
                 'duration_days' => $data['duration_days'],
                 'duration_hours' => $data['duration_hours'],
                 'description' => $data['description'],
-                'wfh_tier' => $wfhTier,
-            ]);
+            ];
 
-            $dayStatus = $leaveRequest->status === 'refused' ? 'refused' : 'draft';
-            $this->policy->syncDaysForRequest($leaveRequest, $dayStatus, null, $draftDays);
+            if (in_array($locked->status, ['draft', 'refused'], true)) {
+                $draftDays = $this->policy->buildDraftDays($employee, $data['dates'], $locked);
+                $wfhTier = collect($draftDays)->contains('tier', 'sr_manager_approval')
+                    ? 'sr_manager_approval'
+                    : 'intimation';
+
+                $updates['wfh_tier'] = $wfhTier;
+                $locked->update($updates);
+
+                $dayStatus = $locked->status === 'refused' ? 'refused' : 'draft';
+                $this->policy->syncDaysForRequest($locked, $dayStatus, null, $draftDays);
+            } elseif ($locked->status === 'to_approve') {
+                if (! $canManageAll) {
+                    $evaluation = $this->policy->evaluateForPendingUpdate($employee, $data['dates'], $now, $locked);
+                    $evaluatedDays = $evaluation['days'];
+                    $wfhTier = $evaluation['wfh_tier'];
+                } else {
+                    $this->policy->enforceMonthlyQuota($employee, $data['dates'], $locked);
+                    $evaluatedDays = $this->policy->buildDraftDays($employee, $data['dates'], $locked);
+                    $wfhTier = collect($evaluatedDays)->contains('tier', 'sr_manager_approval')
+                        ? 'sr_manager_approval'
+                        : 'intimation';
+                }
+
+                $appliedAt = $locked->requested_at ?? $now;
+                $updates['wfh_tier'] = $wfhTier;
+                $locked->update($updates);
+
+                $this->policy->syncDaysForRequest($locked, 'to_approve', null, $evaluatedDays, $appliedAt);
+            } else {
+                $this->policy->enforceMonthlyQuota($employee, $data['dates'], $locked);
+                $evaluatedDays = $this->policy->buildDraftDays($employee, $data['dates'], $locked);
+                $wfhTier = collect($evaluatedDays)->contains('tier', 'sr_manager_approval')
+                    ? 'sr_manager_approval'
+                    : 'intimation';
+                $employee->loadMissing('workInformation');
+                $reportingManagerId = $employee->workInformation?->reporting_manager_id;
+                $appliedAt = $locked->requested_at ?? $now;
+                $approvedAt = $locked->approved_at ?? $now;
+
+                $updates['wfh_tier'] = $wfhTier;
+                if ($wfhTier === 'intimation') {
+                    $updates['intimated_to_employee_id'] = $reportingManagerId;
+                    $updates['intimated_at'] = $locked->intimated_at ?? $now;
+                } else {
+                    $updates['intimated_to_employee_id'] = null;
+                    $updates['intimated_at'] = null;
+                }
+                $updates['approved_at'] = $approvedAt;
+                $updates['approved_by'] = $locked->approved_by ?? $this->actorName();
+                $updates['approved_ip'] = $locked->approved_ip ?? $request->ip();
+
+                $locked->update($updates);
+
+                $this->policy->syncApprovedDaysForRequest(
+                    $locked,
+                    $evaluatedDays,
+                    $request->user()?->id,
+                    $appliedAt,
+                    $approvedAt
+                );
+            }
+
+            $this->auditLogger->log(
+                'wfh.updated',
+                $locked,
+                $oldValues,
+                [
+                    'employee_id' => $locked->employee_id,
+                    'company_id' => $locked->company_id,
+                    'from_date' => $locked->from_date?->toDateString(),
+                    'to_date' => $locked->to_date?->toDateString(),
+                    'requested_dates' => $locked->requested_dates,
+                    'duration_days' => (float) $locked->duration_days,
+                    'description' => $locked->description,
+                    'status' => $locked->status,
+                    'wfh_tier' => $locked->wfh_tier,
+                ],
+                $request
+            );
         });
 
         return redirect()->route('work-from-home.requests.show', $leaveRequest)->with('status', 'Work from home request updated.');
@@ -376,16 +490,37 @@ class WorkFromHomeController extends Controller
     {
         $this->authorizeWorkFromHome($leaveRequest);
         $this->access->authorizeChange($request->user(), $leaveRequest);
-        abort_unless($leaveRequest->status === 'draft', 409, 'Only draft requests can be deleted.');
+        $canManageAll = $this->access->canManageAll($request->user());
+        if (! $canManageAll) {
+            abort_unless(in_array($leaveRequest->status, ['draft', 'to_approve', 'refused'], true), 403, 'Approved or cancelled Work From Home requests cannot be deleted.');
+        }
 
-        DB::transaction(function () use ($leaveRequest): void {
-            $leaveRequest->wfhDays()->delete();
-            $leaveRequest->delete();
+        DB::transaction(function () use ($request, $leaveRequest, $canManageAll): void {
+            $locked = LeaveRequest::query()->lockForUpdate()->findOrFail($leaveRequest->id);
+            $this->authorizeWorkFromHome($locked);
+            if (! $canManageAll) {
+                abort_unless(in_array($locked->status, ['draft', 'to_approve', 'refused'], true), 403, 'Approved or cancelled Work From Home requests cannot be deleted.');
+            }
+
+            $oldValues = [
+                'employee_id' => $locked->employee_id,
+                'status' => $locked->status,
+                'from_date' => $locked->from_date?->toDateString(),
+                'to_date' => $locked->to_date?->toDateString(),
+                'duration_days' => (float) $locked->duration_days,
+                'requested_dates' => $locked->requested_dates,
+            ];
+
+            $locked->wfhDays()->delete();
+            $locked->workFromHomeStatusLogs()->delete();
+            $locked->delete();
+
+            $this->auditLogger->log('wfh.deleted', $locked, $oldValues, null, $request);
         });
 
-        $route = $this->access->canManageAll($request->user()) ? 'work-from-home.requests' : 'work-from-home.my-requests';
+        $route = $canManageAll ? 'work-from-home.requests' : 'work-from-home.my-requests';
 
-        return redirect()->route($route)->with('status', 'Work from home draft deleted.');
+        return redirect()->route($route)->with('status', 'Work from home request deleted.');
     }
 
     public function recordExcessAbsence(Request $request): RedirectResponse
@@ -588,10 +723,17 @@ class WorkFromHomeController extends Controller
         ];
     }
 
-    private function authorizedEmployee(Request $request, int $employeeId): Employee
+    private function authorizedEmployee(Request $request, int $employeeId, ?LeaveRequest $existing = null): Employee
     {
-        $employee = Employee::with('workInformation')->active()->findOrFail($employeeId);
-        if (! $this->access->canManageAll($request->user())) {
+        $canManageAll = $this->access->canManageAll($request->user());
+        $query = Employee::with('workInformation');
+
+        if (! ($canManageAll && $existing !== null && $employeeId === (int) $existing->employee_id)) {
+            $query->active();
+        }
+
+        $employee = $query->findOrFail($employeeId);
+        if (! $canManageAll) {
             abort_unless($employee->id === $this->access->employee($request->user())?->id, 403);
         }
 
@@ -750,10 +892,15 @@ class WorkFromHomeController extends Controller
         ]);
     }
 
-    private function selectableEmployees(Request $request)
+    private function selectableEmployees(Request $request, ?LeaveRequest $existing = null)
     {
         if ($this->access->canManageAll($request->user())) {
-            return Employee::with('workInformation')->active()->orderBy('first_name')->get();
+            return Employee::with('workInformation')
+                ->where(fn (Builder $query) => $query
+                    ->active()
+                    ->when($existing, fn (Builder $sub) => $sub->orWhereKey($existing->employee_id)))
+                ->orderBy('first_name')
+                ->get();
         }
 
         $employee = $this->access->employee($request->user());

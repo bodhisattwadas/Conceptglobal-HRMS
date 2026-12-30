@@ -149,6 +149,8 @@ class LeaveBalanceService
                 $typeName = $leaveRequest->leaveType?->name ?? 'Leave';
 
                 return [
+                    'id' => $leaveRequest->id,
+                    'employee_id' => $leaveRequest->employee_id,
                     'date' => $leaveRequest->from_date?->toDateString(),
                     'end_date' => $leaveRequest->to_date?->toDateString(),
                     'category' => 'leave_request',

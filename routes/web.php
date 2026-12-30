@@ -223,6 +223,9 @@ Route::middleware(['auth', EnsureActiveEmployee::class, 'access:super_admin'])->
         Route::post('/deductions/{deduction}/waive', [PayrollDeductionController::class, 'waive'])
             ->whereNumber('deduction')
             ->name('deductions.waive');
+        Route::delete('/deductions/{deduction}', [PayrollDeductionController::class, 'destroy'])
+            ->whereNumber('deduction')
+            ->name('deductions.destroy');
     });
 
     Route::prefix('timesheets')->name('timesheets.')->group(function (): void {
@@ -289,6 +292,9 @@ Route::middleware(['auth', EnsureActiveEmployee::class, EnsurePasswordChanged::c
         Route::get('/reimbursements/{reimbursement}/download', [PayrollReimbursementController::class, 'download'])
             ->whereNumber('reimbursement')
             ->name('reimbursements.download');
+        Route::delete('/reimbursements/{reimbursement}', [PayrollReimbursementController::class, 'destroy'])
+            ->whereNumber('reimbursement')
+            ->name('reimbursements.destroy');
     });
 
     Route::get('/loans', [LoanController::class, 'index'])->name('loans.index');
@@ -300,6 +306,9 @@ Route::middleware(['auth', EnsureActiveEmployee::class, EnsurePasswordChanged::c
     Route::put('/loans/{loan}', [LoanController::class, 'update'])
         ->whereNumber('loan')
         ->name('loans.update');
+    Route::delete('/loans/{loan}', [LoanController::class, 'destroy'])
+        ->whereNumber('loan')
+        ->name('loans.destroy');
     Route::get('/loans/{loan}/report/pdf', [LoanController::class, 'downloadLoanReportPdf'])
         ->whereNumber('loan')
         ->name('loans.report.pdf');
@@ -324,6 +333,18 @@ Route::middleware(['auth', EnsureActiveEmployee::class, EnsurePasswordChanged::c
         Route::get('/requests/{leaveRequest}', [LeaveController::class, 'showRequest'])
             ->whereNumber('leaveRequest')
             ->name('requests.show');
+        Route::get('/requests/{leaveRequest}/edit', [LeaveController::class, 'editRequest'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.edit');
+        Route::put('/requests/{leaveRequest}', [LeaveController::class, 'updateRequest'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.update');
+        Route::post('/requests/{leaveRequest}/submit', [LeaveController::class, 'submitRequest'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.submit');
+        Route::delete('/requests/{leaveRequest}', [LeaveController::class, 'destroyRequest'])
+            ->whereNumber('leaveRequest')
+            ->name('requests.destroy');
     });
 
     Route::prefix('work-from-home')->name('work-from-home.')->group(function (): void {

@@ -68,6 +68,10 @@
                 </div>
 
                 <h2 class="leave-section-title">History of Leave Availed</h2>
+                @php
+                    $isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false;
+                    $ownEmployeeId = auth()->user()?->employee?->id;
+                @endphp
                 <table class="oh-list-table leave-history-table">
                     <thead>
                     <tr>
@@ -81,6 +85,14 @@
                     </thead>
                     <tbody>
                     @forelse($history as $entry)
+                        @php
+                            $entryStatus = $entry['status'] ?? '';
+                            $entryEmployeeId = $entry['employee_id'] ?? null;
+                            $isOwnEntry = $ownEmployeeId && $entryEmployeeId && (int) $entryEmployeeId === (int) $ownEmployeeId;
+                            $isLeaveRequestEntry = ($entry['category'] ?? null) === 'leave_request' && ! empty($entry['id']);
+                            $canEditEntry = $isLeaveRequestEntry && ($isSuperAdmin || ($isOwnEntry && in_array($entryStatus, ['draft', 'to_approve'], true)));
+                            $canDeleteEntry = $isLeaveRequestEntry && ($isSuperAdmin || ($isOwnEntry && in_array($entryStatus, ['draft', 'to_approve', 'refused'], true)));
+                        @endphp
                         <tr>
                             <td>
                                 {{ $entry['date'] }}
@@ -102,9 +114,23 @@
                                 </span>
                             </td>
                             <td>
-                                {{ $entry['description'] }}
-                                @if(!empty($entry['reference_url']))
-                                    <a href="{{ $entry['reference_url'] }}" class="ms-2 small text-purple">View</a>
+                                <div>{{ $entry['description'] }}</div>
+                                @if(!empty($entry['reference_url']) || $canEditEntry || $canDeleteEntry)
+                                    <div class="d-inline-flex align-items-center gap-2 mt-1">
+                                        @if(!empty($entry['reference_url']))
+                                            <a href="{{ $entry['reference_url'] }}" class="btn btn-oh-light btn-sm">View</a>
+                                        @endif
+                                        @if($canEditEntry)
+                                            <a href="{{ route('leaves.requests.edit', $entry['id']) }}" class="btn btn-oh-light btn-sm">Edit</a>
+                                        @endif
+                                        @if($canDeleteEntry)
+                                            <form method="post" action="{{ route('leaves.requests.destroy', $entry['id']) }}" onsubmit="return confirm('Delete this leave request?');">
+                                                @csrf
+                                                @method('delete')
+                                                <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
+                                            </form>
+                                        @endif
+                                    </div>
                                 @endif
                             </td>
                         </tr>

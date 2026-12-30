@@ -4,6 +4,13 @@
     @include('payroll._nav')
     <div class="loan-title">Reimbursements / {{ $reimbursement->reimbursement_number }}</div>
 
+    @php
+        $canDelete = (($isPayrollAdmin ?? false) && $reimbursement->status !== 'paid')
+            || (! ($isPayrollAdmin ?? false)
+                && auth()->user()?->employee
+                && (int) $reimbursement->employee_id === (int) auth()->user()->employee->id
+                && in_array($reimbursement->status, ['draft', 'submitted'], true));
+    @endphp
     <div class="px-3 py-2 bg-white border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div class="d-flex gap-2 flex-wrap align-items-center">
             <a href="{{ route('payroll.reimbursements.index') }}" class="btn btn-oh-light">Back to Reimbursements</a>
@@ -22,6 +29,13 @@
                 <form method="post" action="{{ route('payroll.reimbursements.mark-paid', $reimbursement) }}">
                     @csrf
                     <button type="submit" class="btn btn-oh">Mark as Paid</button>
+                </form>
+            @endif
+            @if($canDelete)
+                <form method="post" action="{{ route('payroll.reimbursements.destroy', $reimbursement) }}" onsubmit="return confirm('Delete this reimbursement?');">
+                    @csrf
+                    @method('DELETE')
+                    <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
                 </form>
             @endif
         </div>

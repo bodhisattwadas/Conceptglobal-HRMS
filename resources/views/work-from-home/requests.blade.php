@@ -7,6 +7,10 @@
         $excessAbsenceAction = \Illuminate\Support\Facades\Route::has('work-from-home.excess-absence')
             ? route('work-from-home.excess-absence')
             : url('/work-from-home/excess-absence');
+        $wfhUser = auth()->user();
+        $wfhAccess = app(\App\Services\WorkFromHomeAccessService::class);
+        $canManageAllWfh = $wfhUser && $wfhAccess->canManageAll($wfhUser);
+        $ownWfhEmployeeId = $wfhUser ? $wfhAccess->employee($wfhUser)?->id : null;
     @endphp
 
     <div class="oh-page-title">
@@ -82,6 +86,7 @@
             <th>Work Plan</th>
             <th>Status</th>
             <th>Approval</th>
+            <th>Actions</th>
         </tr>
         </thead>
         <tbody>
@@ -94,6 +99,11 @@
                     'sr_manager_approval' => 'Sr. Manager Approval',
                     default => 'Standard',
                 };
+                $canChangeRow = $canManageAllWfh || ($wfhUser && $wfhAccess->canRequest($wfhUser) && (int) $request->employee_id === (int) $ownWfhEmployeeId);
+                $canEditRow = $canChangeRow && ($canManageAllWfh
+                    ? in_array($request->status, ['draft', 'to_approve', 'refused', 'approved'], true)
+                    : in_array($request->status, ['draft', 'to_approve', 'refused'], true));
+                $canDeleteRow = $canChangeRow && ($canManageAllWfh || in_array($request->status, ['draft', 'to_approve', 'refused'], true));
             @endphp
             <tr>
                 <td><a href="{{ route('work-from-home.requests.show', $request) }}">{{ $request->employee->full_name }}</a></td>
@@ -132,9 +142,24 @@
                         </span>
                     @endif
                 </td>
+                <td>
+                    <div class="leave-actions-inline">
+                        <a href="{{ route('work-from-home.requests.show', $request) }}" class="btn btn-oh-light btn-sm">View</a>
+                        @if($canEditRow)
+                            <a href="{{ route('work-from-home.requests.edit', $request) }}" class="btn btn-oh-light btn-sm">Edit</a>
+                        @endif
+                        @if($canDeleteRow)
+                            <form method="post" action="{{ route('work-from-home.requests.destroy', $request) }}" onsubmit="return confirm('Delete this Work From Home request?');">
+                                @csrf
+                                @method('delete')
+                                <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
+                            </form>
+                        @endif
+                    </div>
+                </td>
             </tr>
         @empty
-            <tr><td colspan="9" class="text-center text-secondary py-4">No work from home requests found.</td></tr>
+            <tr><td colspan="10" class="text-center text-secondary py-4">No work from home requests found.</td></tr>
         @endforelse
         </tbody>
     </table>

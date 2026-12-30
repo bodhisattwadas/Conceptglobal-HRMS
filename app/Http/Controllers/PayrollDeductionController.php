@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Employee;
 use App\Models\PayrollDeduction;
+use App\Models\PayrollPayslip;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\LeaveBalanceService;
+use App\Services\Payroll\PayslipSnapshotService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -156,6 +158,54 @@ class PayrollDeductionController extends Controller
         }
 
         return back()->with('status', 'Payroll deduction waived.');
+    }
+
+    public function destroy(Request $request, PayrollDeduction $deduction): RedirectResponse
+    {
+        if (! $this->canManageDeductions($request->user())) {
+            abort(403, 'You do not have permission to delete payroll deductions.');
+        }
+
+        $error = DB::transaction(function () use ($request, $deduction): ?string {
+            $locked = PayrollDeduction::query()
+                ->lockForUpdate()
+                ->findOrFail($deduction->id);
+
+            $linkedPayslip = $locked->payroll_payslip_id
+                ? PayrollPayslip::query()->lockForUpdate()->find($locked->payroll_payslip_id)
+                : null;
+
+            if ($locked->status === 'applied' || ($linkedPayslip !== null && in_array($linkedPayslip->status, ['approved', 'done'], true))) {
+                return 'Applied deductions cannot be deleted.';
+            }
+
+            if ($linkedPayslip !== null && ! empty($linkedPayslip->calculation_snapshot['meta']['manual_override'])) {
+                return 'Deductions linked to a manually edited payslip cannot be deleted until that payslip is recomputed or deleted.';
+            }
+
+            $oldValues = $locked->toArray();
+            $locked->delete();
+
+            if ($linkedPayslip !== null && ($linkedPayslip->status === 'computed' || $linkedPayslip->calculation_snapshot !== null)) {
+                app(PayslipSnapshotService::class)->persist($linkedPayslip);
+            }
+
+            app(AuditLogger::class)->log(
+                'payroll.deduction.deleted',
+                $locked,
+                $oldValues,
+                null,
+                $request,
+            );
+
+            return null;
+        });
+
+        if ($error !== null) {
+            return back()->withErrors(['status' => $error]);
+        }
+
+        return redirect()->route('payroll.deductions.index')->with('status', 'Payroll deduction deleted.');
     }
 
     private function isPayrollAdmin(?User $user): bool

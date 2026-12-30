@@ -210,6 +210,99 @@ class WorkFromHomePolicyService
     }
 
     /**
+     * @param  array<int, string>  $dates
+     * @return array<int, string>
+     */
+    public function enforceMonthlyQuota(Employee $employee, array $dates, ?LeaveRequest $excluding = null): array
+    {
+        $normalizedDates = $this->expandDates($dates, null, null);
+        if ($normalizedDates === []) {
+            throw ValidationException::withMessages([
+                'from_date' => 'Please select at least one Work From Home date.',
+            ]);
+        }
+
+        $byMonth = collect($normalizedDates)->groupBy(fn (string $date): string => substr($date, 0, 7));
+        foreach ($byMonth as $month => $monthDates) {
+            $existing = $this->activeDaysInMonth($employee, $month, $excluding);
+            if ($existing + $monthDates->count() > self::TOTAL_MONTHLY_LIMIT) {
+                throw ValidationException::withMessages([
+                    'from_date' => "More than 4 Work From Home days in {$month} are not entertained or approved.",
+                ]);
+            }
+        }
+
+        return $normalizedDates;
+    }
+
+    /**
+     * @param  array<int, string>  $dates
+     */
+    public function evaluateForPendingUpdate(
+        Employee $employee,
+        array $dates,
+        CarbonInterface $now,
+        LeaveRequest $existing
+    ): array {
+        $normalizedDates = $this->enforceMonthlyQuota($employee, $dates, $existing);
+
+        $employee->loadMissing('workInformation');
+        $reportingManagerId = $employee->workInformation?->reporting_manager_id;
+        $timezone = $this->resolveTimezone($employee);
+
+        $existingDates = is_array($existing->requested_dates) && $existing->requested_dates !== []
+            ? array_values(array_map(fn ($d): string => Carbon::parse((string) $d)->toDateString(), $existing->requested_dates))
+            : $this->expandDates(null, $existing->from_date?->toDateString(), $existing->to_date?->toDateString());
+        $originalAppliedAt = $existing->requested_at ?? $now;
+
+        $byMonth = collect($normalizedDates)->groupBy(fn (string $date): string => substr($date, 0, 7));
+        $evaluatedDays = [];
+        $hasApprovalTier = false;
+
+        foreach ($byMonth as $month => $monthDates) {
+            $slot = $this->activeDaysInMonth($employee, $month, $existing);
+            foreach ($monthDates as $dateStr) {
+                $slot++;
+                if ($slot <= self::INTIMATION_MONTHLY_LIMIT) {
+                    $tier = 'intimation';
+                } else {
+                    $tier = 'sr_manager_approval';
+                    $hasApprovalTier = true;
+
+                    if (! $reportingManagerId) {
+                        throw ValidationException::withMessages([
+                            'employee_id' => 'A reporting Sr. Manager must be assigned before requesting more than 2 Work From Home days in a month.',
+                        ]);
+                    }
+
+                    $referenceTime = in_array($dateStr, $existingDates, true) ? $originalAppliedAt : $now;
+                    $referenceLocalDay = $referenceTime->copy()->timezone($timezone)->startOfDay();
+                    $targetDate = Carbon::parse($dateStr, $timezone)->startOfDay();
+                    $leadWorkingDays = $this->workingDaysBetween($referenceLocalDay, $targetDate);
+                    if ($leadWorkingDays < self::PRIOR_APPROVAL_LEAD_DAYS) {
+                        throw ValidationException::withMessages([
+                            'from_date' => "WFH days 3-4 in {$month} require prior Sr.Manager approval requested at least 2 working days before {$dateStr}.",
+                        ]);
+                    }
+                }
+
+                $evaluatedDays[] = [
+                    'wfh_date' => $dateStr,
+                    'billing_month' => $month,
+                    'tier' => $tier,
+                    'sr_manager_id' => $reportingManagerId,
+                ];
+            }
+        }
+
+        return [
+            'dates' => $normalizedDates,
+            'wfh_tier' => $hasApprovalTier ? 'sr_manager_approval' : 'intimation',
+            'days' => $evaluatedDays,
+        ];
+    }
+
+    /**
      * Build day definitions for draft or refused edits without enforcing lead-time restrictions.
      *
      * @param  array<int, string>  $dates
@@ -341,6 +434,40 @@ class WorkFromHomePolicyService
         }
 
         $request->wfhDays()->update($updates);
+    }
+
+    /**
+     * @param  array<int, array{wfh_date: string, billing_month: string, tier: string, sr_manager_id: int|null}>  $evaluatedDays
+     */
+    public function syncApprovedDaysForRequest(
+        LeaveRequest $request,
+        array $evaluatedDays,
+        ?int $approvedByUserId = null,
+        ?CarbonInterface $appliedAt = null,
+        ?CarbonInterface $approvedAt = null
+    ): void {
+        $request->loadMissing('employee.workInformation');
+        $request->wfhDays()->delete();
+
+        $appliedTimestamp = $appliedAt ?? $request->requested_at ?? now();
+        $approvedTimestamp = $approvedAt ?? $request->approved_at ?? now();
+
+        foreach ($evaluatedDays as $day) {
+            $isApprovalTier = ($day['tier'] ?? 'intimation') === 'sr_manager_approval';
+
+            WorkFromHomeDay::create([
+                'leave_request_id' => $request->id,
+                'employee_id' => $request->employee_id,
+                'wfh_date' => $day['wfh_date'],
+                'billing_month' => $day['billing_month'],
+                'tier' => $day['tier'],
+                'status' => $isApprovalTier ? 'approved' : 'intimated',
+                'sr_manager_id' => $day['sr_manager_id'],
+                'applied_at' => $appliedTimestamp,
+                'approved_at' => $isApprovalTier ? $approvedTimestamp : null,
+                'approved_by' => $isApprovalTier ? $approvedByUserId : null,
+            ]);
+        }
     }
 
     public function recordExcessAbsence(Employee $employee, CarbonInterface $date, ?string $reason = null): array

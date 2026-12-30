@@ -4,11 +4,17 @@
     @include('loans._nav')
     @php
         $canMutateLoan = ($canManageLoans ?? false) || (auth()->user()?->employee && (int) $loan->employee_id === (int) auth()->user()->employee->id);
-        $hasPaidInstallments = $loan->installments->contains(fn ($installment) => (float) $installment->paid_amount > 0);
+        $hasPaidInstallments = (float) $loan->total_paid_amount > 0
+            || $loan->installments->contains(fn ($installment) => (float) $installment->paid_amount > 0);
+        $canDeleteLoan = $canMutateLoan && ! $hasPaidInstallments && (
+            ($canManageLoans ?? false)
+                ? in_array($loan->status, ['draft', 'submitted', 'refused', 'cancelled'], true)
+                : $loan->status === 'draft'
+        );
     @endphp
     <div class="loan-title">Request for Loans / Advance against Salary / {{ $loan->loan_number }}</div>
     <div class="loan-actions">
-        <div>
+        <div class="d-flex gap-1 align-items-center flex-wrap">
             @if($canMutateLoan && $loan->status === 'draft' && ! $hasPaidInstallments)
                 <a href="{{ route('loans.edit', $loan) }}" class="odoo-secondary action-edit">Edit</a>
             @endif
@@ -17,6 +23,13 @@
                 <a href="{{ route('loans.repayments.index') }}" class="odoo-secondary">Repayments</a>
             @endif
             <a href="{{ route('loans.report.pdf', $loan) }}" class="odoo-secondary action-pdf"><i class="bi bi-file-earmark-pdf"></i> Download Report</a>
+            @if($canDeleteLoan)
+                <form method="post" action="{{ route('loans.destroy', $loan) }}" class="d-inline" onsubmit="return confirm('Delete this loan?');">
+                    @csrf
+                    @method('DELETE')
+                    <button type="submit" class="odoo-danger">Delete</button>
+                </form>
+            @endif
         </div>
         <div class="text-end">{{ ($isPayrollAdmin ?? false) ? ($loan->id.' / '.\App\Models\EmployeeLoan::count()) : $loan->loan_number }}</div>
     </div>
@@ -194,6 +207,7 @@
         .repayment-form input, .repayment-form select { border: 1px solid #cfd4dc; height: 30px; padding: 4px 6px; width: 100%; }
         .odoo-primary { background: #7e57a3; border: 1px solid #7e57a3; color: #fff; padding: 7px 11px; text-decoration: none; }
         .odoo-secondary { background: #fff; border: 1px solid #d8dde6; color: #111827; padding: 7px 11px; text-decoration: none; }
+        .odoo-danger { background: #dc2626; border: 1px solid #dc2626; color: #fff; padding: 7px 11px; }
         .action-edit, .action-submit { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
         .action-compute { background: #7e57a3; border-color: #7e57a3; color: #fff; }
         .action-approve, .action-pay { background: #16a34a; border-color: #16a34a; color: #fff; }

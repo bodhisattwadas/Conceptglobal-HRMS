@@ -7,7 +7,7 @@
         <div class="d-flex gap-2">
             <a href="{{ route('loans.create') }}" class="odoo-primary">Create</a>
             @if($canManageLoans ?? false)
-                <button type="submit" form="loan-bulk-delete-form" class="odoo-danger">Delete Selected</button>
+                <button type="submit" form="loan-bulk-delete-form" class="odoo-danger" id="loan-bulk-delete-btn" disabled>Delete Selected</button>
             @endif
         </div>
         <div class="loan-statebar">
@@ -21,18 +21,57 @@
         </div>
     </div>
     @if($canManageLoans ?? false)
-        <form id="loan-bulk-delete-form" method="post" action="{{ route('loans.bulk-delete') }}">
+        <form id="loan-bulk-delete-form" method="post" action="{{ route('loans.bulk-delete') }}" onsubmit="return confirm('Delete the selected loans?');">
             @csrf
         </form>
     @endif
     <table class="loan-table">
-        <thead><tr><th>Loan / Advance #</th><th>Employee</th><th>Department</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Currency</th><th>Status</th><th>Date</th></tr></thead>
+        <thead>
+            <tr>
+                <th>
+                    @if($canManageLoans ?? false)
+                        <input type="checkbox" class="form-check-input me-1" id="select-all-loans" aria-label="Select all loans">
+                    @endif
+                    Loan / Advance #
+                </th>
+                <th>Employee</th>
+                <th>Department</th>
+                <th>Amount</th>
+                <th>Paid</th>
+                <th>Balance</th>
+                <th>Currency</th>
+                <th>Status</th>
+                <th>Date</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
         <tbody>
         @forelse($loans as $loan)
+            @php
+                $hasPaid = (float) $loan->total_paid_amount > 0 || (float) ($loan->paid_installments_sum ?? 0) > 0;
+                $canBulkDeleteRow = ($canManageLoans ?? false)
+                    && in_array($loan->status, ['draft', 'submitted', 'refused', 'cancelled'], true)
+                    && ! $hasPaid;
+                $canMutateRow = ($canManageLoans ?? false)
+                    || (auth()->user()?->employee && (int) $loan->employee_id === (int) auth()->user()->employee->id);
+                $canDeleteRow = $canMutateRow && ! $hasPaid && (
+                    ($canManageLoans ?? false)
+                        ? in_array($loan->status, ['draft', 'submitted', 'refused', 'cancelled'], true)
+                        : $loan->status === 'draft'
+                );
+            @endphp
             <tr>
                 <td>
                     @if($canManageLoans ?? false)
-                        <input type="checkbox" form="loan-bulk-delete-form" name="loan_ids[]" value="{{ $loan->id }}" class="loan-check">
+                        <input
+                            type="checkbox"
+                            form="loan-bulk-delete-form"
+                            name="loan_ids[]"
+                            value="{{ $loan->id }}"
+                            class="form-check-input me-1 loan-check"
+                            @disabled(! $canBulkDeleteRow)
+                            aria-label="Select loan {{ $loan->loan_number }}"
+                        >
                     @endif
                     <a href="{{ route('loans.show', $loan) }}">{{ $loan->loan_number }}</a>
                 </td>
@@ -46,9 +85,21 @@
                     <span class="loan-status-badge {{ $loan->status }}">{{ ucfirst($loan->status) }}</span>
                 </td>
                 <td>{{ $loan->request_date?->format('d/m/Y') }}</td>
+                <td>
+                    <div class="d-inline-flex gap-1 align-items-center">
+                        <a href="{{ route('loans.show', $loan) }}" class="btn btn-outline-secondary btn-sm">View</a>
+                        @if($canDeleteRow)
+                            <form method="post" action="{{ route('loans.destroy', $loan) }}" onsubmit="return confirm('Delete this loan?');">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
+                            </form>
+                        @endif
+                    </div>
+                </td>
             </tr>
         @empty
-            <tr><td colspan="9" class="text-center py-4">No loans / advances found.</td></tr>
+            <tr><td colspan="10" class="text-center py-4">No loans / advances found.</td></tr>
         @endforelse
         </tbody>
     </table>
@@ -67,6 +118,7 @@
     .loan-table .amount { text-align: right; }
     .odoo-primary { background: #7e57a3; border: 1px solid #7e57a3; color: #fff; padding: 7px 11px; text-decoration: none; }
     .odoo-danger { background: #dc2626; border: 1px solid #dc2626; color: #fff; padding: 7px 11px; }
+    .odoo-danger:disabled { opacity: 0.5; cursor: not-allowed; }
     .loan-status-badge {
         border-radius: 3px;
         color: #fff;
@@ -84,3 +136,42 @@
     .loan-status-badge.cancelled { background: #6b7280; }
 </style>
 @endpush
+
+@if($canManageLoans ?? false)
+@push('scripts')
+<script>
+    (function () {
+        const selectAll = document.getElementById('select-all-loans');
+        const deleteBtn = document.getElementById('loan-bulk-delete-btn');
+        const checkboxes = Array.from(document.querySelectorAll('.loan-check'));
+
+        function syncButtonState() {
+            if (!deleteBtn) return;
+            const anyChecked = checkboxes.some((cb) => !cb.disabled && cb.checked);
+            deleteBtn.disabled = !anyChecked;
+        }
+
+        if (selectAll) {
+            selectAll.addEventListener('change', function () {
+                checkboxes.forEach((cb) => {
+                    if (!cb.disabled) {
+                        cb.checked = selectAll.checked;
+                    }
+                });
+                syncButtonState();
+            });
+        }
+
+        checkboxes.forEach((cb) => {
+            cb.addEventListener('change', function () {
+                if (selectAll) {
+                    const enabled = checkboxes.filter((item) => !item.disabled);
+                    selectAll.checked = enabled.length > 0 && enabled.every((item) => item.checked);
+                }
+                syncButtonState();
+            });
+        });
+    })();
+</script>
+@endpush
+@endif

@@ -46,6 +46,11 @@
         @forelse($reimbursements as $reimbursement)
             @php
                 $docCount = count($reimbursement->attachments ?? ($reimbursement->document_path ? [['path' => $reimbursement->document_path]] : []));
+                $canDelete = ($isPayrollAdmin && $reimbursement->status !== 'paid')
+                    || (! $isPayrollAdmin
+                        && auth()->user()?->employee
+                        && (int) $reimbursement->employee_id === (int) auth()->user()->employee->id
+                        && in_array($reimbursement->status, ['draft', 'submitted'], true));
             @endphp
             <tr>
                 <td><a href="{{ route('payroll.reimbursements.show', $reimbursement) }}">{{ $reimbursement->reimbursement_number }}</a></td>
@@ -69,7 +74,16 @@
                     </span>
                 </td>
                 <td>
-                    <a href="{{ route('payroll.reimbursements.show', $reimbursement) }}" class="btn btn-oh-light btn-sm">View</a>
+                    <div class="d-inline-flex gap-1 align-items-center">
+                        <a href="{{ route('payroll.reimbursements.show', $reimbursement) }}" class="btn btn-oh-light btn-sm">View</a>
+                        @if($canDelete)
+                            <form method="post" action="{{ route('payroll.reimbursements.destroy', $reimbursement) }}" onsubmit="return confirm('Delete this reimbursement?');">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
+                            </form>
+                        @endif
+                    </div>
                 </td>
             </tr>
         @empty

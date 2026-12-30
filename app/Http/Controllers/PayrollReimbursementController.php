@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Employee;
+use App\Models\PayrollPayslip;
 use App\Models\PayrollReimbursement;
 use App\Models\PayrollSetting;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Payroll\PayslipSnapshotService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -383,6 +385,97 @@ class PayrollReimbursementController extends Controller
         }
 
         return back()->with('status', 'Reimbursement marked as paid.');
+    }
+
+    public function destroy(Request $request, PayrollReimbursement $reimbursement): RedirectResponse
+    {
+        $user = $request->user();
+        $isAdmin = $this->canManagePayroll($user);
+
+        if (! $isAdmin) {
+            $ownEmployeeId = $user?->employee?->id;
+            if ($ownEmployeeId === null || (int) $reimbursement->employee_id !== (int) $ownEmployeeId) {
+                abort(403, 'You do not have permission to delete this reimbursement.');
+            }
+        }
+
+        $error = DB::transaction(function () use ($request, $reimbursement, $isAdmin): ?string {
+            $locked = PayrollReimbursement::query()
+                ->lockForUpdate()
+                ->findOrFail($reimbursement->id);
+
+            $affectedPayslips = collect();
+
+            if (! $isAdmin) {
+                if (! in_array($locked->status, ['draft', 'submitted'], true)) {
+                    abort(403, 'Only draft or submitted reimbursements can be deleted.');
+                }
+            } else {
+                if ($locked->status === 'paid') {
+                    return 'Paid reimbursements cannot be deleted.';
+                }
+
+                if ($locked->status === 'approved') {
+                    $matchingPayslips = PayrollPayslip::query()
+                        ->where('employee_id', $locked->employee_id)
+                        ->whereNotNull('calculation_snapshot')
+                        ->lockForUpdate()
+                        ->get()
+                        ->filter(function (PayrollPayslip $slip) use ($locked): bool {
+                            $reimbursementIds = array_map(
+                                'intval',
+                                (array) ($slip->calculation_snapshot['integrated']['reimbursement_ids'] ?? [])
+                            );
+
+                            return in_array((int) $locked->id, $reimbursementIds, true);
+                        });
+
+                    if ($matchingPayslips->contains(fn (PayrollPayslip $slip): bool => in_array($slip->status, ['approved', 'done'], true))) {
+                        return 'Reimbursements included in an approved or finalized payslip cannot be deleted.';
+                    }
+
+                    if ($matchingPayslips->contains(fn (PayrollPayslip $slip): bool => ! empty($slip->calculation_snapshot['meta']['manual_override']))) {
+                        return 'Reimbursements included in a manually edited payslip cannot be deleted until that payslip is recomputed or deleted.';
+                    }
+
+                    $affectedPayslips = $matchingPayslips->filter(
+                        fn (PayrollPayslip $slip): bool => in_array($slip->status, ['draft', 'computed'], true)
+                    );
+                }
+            }
+
+            $oldValues = [
+                'reimbursement_number' => $locked->reimbursement_number,
+                'employee_id' => $locked->employee_id,
+                'status' => $locked->status,
+                'amount' => (float) $locked->amount,
+            ];
+
+            $locked->delete();
+
+            if ($affectedPayslips->isNotEmpty()) {
+                $snapshots = app(PayslipSnapshotService::class);
+                foreach ($affectedPayslips as $affectedPayslip) {
+                    $snapshots->persist($affectedPayslip);
+                }
+            }
+
+            app(AuditLogger::class)->log(
+                'payroll.reimbursement.deleted',
+                $locked,
+                $oldValues,
+                null,
+                $request,
+            );
+
+            return null;
+        });
+
+        if ($error !== null) {
+            return back()->withErrors(['status' => $error]);
+        }
+
+        return redirect()->route('payroll.reimbursements.index')->with('status', 'Reimbursement deleted.');
     }
 
     private function isPayrollAdmin(?User $user): bool

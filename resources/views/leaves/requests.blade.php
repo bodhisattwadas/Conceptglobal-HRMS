@@ -3,7 +3,10 @@
 @section('content')
     @include('leaves._nav', ['appTitle' => 'Leaves'])
 
-    @php($isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false)
+    @php
+        $isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false;
+        $ownEmployeeId = auth()->user()?->employee?->id;
+    @endphp
 
     <div class="oh-page-title">
         <h1>Leave Requests</h1>
@@ -42,10 +45,16 @@
             <th class="text-end">Remaining</th>
             <th>Status</th>
             <th>Approval</th>
+            <th>Actions</th>
         </tr>
         </thead>
         <tbody>
         @forelse ($requests as $request)
+            @php
+                $isOwnRequest = $ownEmployeeId && (int) $request->employee_id === (int) $ownEmployeeId;
+                $canEditRow = $isSuperAdmin || ($isOwnRequest && in_array($request->status, ['draft', 'to_approve'], true));
+                $canDeleteRow = $isSuperAdmin || ($isOwnRequest && in_array($request->status, ['draft', 'to_approve', 'refused'], true));
+            @endphp
             <tr>
                 <td><a href="{{ route('leaves.requests.show', $request) }}">{{ $request->employee->full_name }}</a></td>
                 <td>{{ $request->leaveType->name }}</td>
@@ -66,9 +75,24 @@
                         <span class="text-secondary small">{{ $request->approved_at?->format('d/m/Y H:i') ?? $request->refused_at?->format('d/m/Y H:i') }}</span>
                     @endif
                 </td>
+                <td>
+                    <div class="leave-actions-inline">
+                        <a href="{{ route('leaves.requests.show', $request) }}" class="btn btn-oh-light btn-sm">View</a>
+                        @if($canEditRow)
+                            <a href="{{ route('leaves.requests.edit', $request) }}" class="btn btn-oh-light btn-sm">Edit</a>
+                        @endif
+                        @if($canDeleteRow)
+                            <form method="post" action="{{ route('leaves.requests.destroy', $request) }}" onsubmit="return confirm('Delete this leave request?');">
+                                @csrf
+                                @method('delete')
+                                <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
+                            </form>
+                        @endif
+                    </div>
+                </td>
             </tr>
         @empty
-            <tr><td colspan="8" class="text-center text-secondary py-4">No leave requests found.</td></tr>
+            <tr><td colspan="9" class="text-center text-secondary py-4">No leave requests found.</td></tr>
         @endforelse
         </tbody>
     </table>

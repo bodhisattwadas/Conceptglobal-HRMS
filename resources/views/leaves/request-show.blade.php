@@ -3,7 +3,14 @@
 @section('content')
     @include('leaves._nav', ['appTitle' => 'Leaves'])
 
-    @php($isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false)
+    @php
+        $isSuperAdmin = auth()->user()?->isSuperAdmin() ?? false;
+        $ownEmployeeId = auth()->user()?->employee?->id;
+        $isOwner = $ownEmployeeId && (int) $leaveRequest->employee_id === (int) $ownEmployeeId;
+        $canEdit = $isSuperAdmin || ($isOwner && in_array($leaveRequest->status, ['draft', 'to_approve'], true));
+        $canSubmit = ($isSuperAdmin || $isOwner) && $leaveRequest->status === 'draft';
+        $canDelete = $isSuperAdmin || ($isOwner && in_array($leaveRequest->status, ['draft', 'to_approve', 'refused'], true));
+    @endphp
 
     <div class="oh-page-title">
         <h1>Leave Request / {{ $leaveRequest->employee->full_name }} / {{ $leaveRequest->leaveType->name }}</h1>
@@ -13,11 +20,20 @@
         <div class="d-flex gap-2">
             <a href="{{ route('leaves.requests.create') }}" class="btn btn-oh-light">Create</a>
             <a href="{{ route('leaves.requests') }}" class="btn btn-oh-light">{{ $isSuperAdmin ? 'Approvals' : 'Leave Requests' }}</a>
+            @if($canEdit)
+                <a href="{{ route('leaves.requests.edit', $leaveRequest) }}" class="btn btn-oh-light">Edit</a>
+            @endif
         </div>
         <div></div>
     </div>
-    <div class="px-3 py-1 bg-white border-bottom d-flex justify-content-between">
-        <div class="d-flex gap-1">
+    <div class="px-3 py-1 bg-white border-bottom d-flex justify-content-between flex-wrap gap-2">
+        <div class="d-flex gap-1 flex-wrap">
+            @if($canSubmit)
+                <form method="post" action="{{ route('leaves.requests.submit', $leaveRequest) }}">
+                    @csrf
+                    <button type="submit" class="btn btn-oh btn-sm">Submit</button>
+                </form>
+            @endif
             @if($isSuperAdmin)
                 @if($leaveRequest->status === 'to_approve')
                     <form method="post" action="{{ route('leaves.approvals.approve', $leaveRequest) }}">
@@ -35,6 +51,13 @@
                     @csrf
                     @method('patch')
                     <button class="btn btn-oh-light btn-sm">Mark as Draft</button>
+                </form>
+            @endif
+            @if($canDelete)
+                <form method="post" action="{{ route('leaves.requests.destroy', $leaveRequest) }}" onsubmit="return confirm('Delete this leave request?');">
+                    @csrf
+                    @method('delete')
+                    <button type="submit" class="btn btn-outline-danger btn-sm">{{ $leaveRequest->status === 'draft' ? 'Delete Draft' : 'Delete' }}</button>
                 </form>
             @endif
         </div>

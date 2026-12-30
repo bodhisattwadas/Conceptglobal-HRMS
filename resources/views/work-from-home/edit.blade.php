@@ -15,7 +15,7 @@
         $selectedCompanyId = $canManageAll
             ? (int) old('company_id', $requestModel->company_id)
             : (int) ($selectedEmployee?->workInformation?->company_id ?? 0);
-        $initialSpecificDates = collect(old('specific_dates', $requestModel->requested_dates ?? []))
+        $initialSpecificDates = collect($errors->any() ? old('specific_dates', []) : old('specific_dates', $requestModel->requested_dates ?? []))
             ->filter(fn ($d) => is_string($d) && trim($d) !== '')
             ->values()
             ->all();
@@ -28,7 +28,10 @@
         ];
     @endphp
 
-    <div class="oh-page-title"><h1>Work From Home / Edit</h1></div>
+    <div class="oh-page-title">
+        <h1>Work From Home / Edit</h1>
+        <div class="small text-secondary">Status: {{ ucfirst(str_replace('_', ' ', $requestModel->status)) }}</div>
+    </div>
     <form method="post" action="{{ route('work-from-home.requests.update', $requestModel) }}">
         @csrf
         @method('put')
@@ -65,7 +68,7 @@
                         <label class="form-label fw-bold">Employee</label>
                         <select name="employee_id" class="form-select" required data-employee-select @disabled(! $canManageAll)>
                             @foreach ($employees as $employee)
-                                <option value="{{ $employee->id }}" @selected($selectedEmployeeId === $employee->id)>{{ $employee->full_name }}</option>
+                                <option value="{{ $employee->id }}" @selected($selectedEmployeeId === $employee->id)>{{ $employee->full_name }}{{ $employee->is_active ? '' : ' (Inactive)' }}</option>
                             @endforeach
                         </select>
                         @if(! $canManageAll)

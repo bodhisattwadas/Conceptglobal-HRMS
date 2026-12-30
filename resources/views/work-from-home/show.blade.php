@@ -14,6 +14,10 @@
         $excessAbsenceAction = \Illuminate\Support\Facades\Route::has('work-from-home.excess-absence')
             ? route('work-from-home.excess-absence')
             : url('/work-from-home/excess-absence');
+        $canEdit = $canEdit ?? ($canChange && ($canManage
+            ? in_array($request->status, ['draft', 'to_approve', 'refused', 'approved'], true)
+            : in_array($request->status, ['draft', 'to_approve', 'refused'], true)));
+        $canDelete = $canDelete ?? ($canChange && ($canManage || in_array($request->status, ['draft', 'to_approve', 'refused'], true)));
     @endphp
 
     <div class="oh-page-title">
@@ -24,7 +28,7 @@
         <div class="d-flex gap-2">
             <a href="{{ route('work-from-home.requests.create') }}" class="btn btn-oh-light">Create</a>
             <a href="{{ $canApprove ? route('work-from-home.approvals') : route('work-from-home.my-requests') }}" class="btn btn-oh-light">Back to Requests</a>
-            @if($canChange && in_array($request->status, ['draft', 'refused'], true))
+            @if($canEdit)
                 <a href="{{ route('work-from-home.requests.edit', $request) }}" class="btn btn-oh-light">Edit</a>
             @endif
         </div>
@@ -48,8 +52,12 @@
             @if($canManage && $request->status === 'approved')
                 <form method="post" action="{{ route('work-from-home.requests.cancel', $request) }}" class="d-flex gap-1">@csrf <input name="reason" class="form-control form-control-sm" maxlength="2000" required placeholder="Cancellation reason"><button class="btn btn-oh-light btn-sm">Cancel</button></form>
             @endif
-            @if($canChange && $request->status === 'draft')
-                <form method="post" action="{{ route('work-from-home.requests.destroy', $request) }}">@csrf @method('delete')<button class="btn btn-outline-danger btn-sm">Delete Draft</button></form>
+            @if($canDelete)
+                <form method="post" action="{{ route('work-from-home.requests.destroy', $request) }}" onsubmit="return confirm('Delete this Work From Home request?');">
+                    @csrf
+                    @method('delete')
+                    <button type="submit" class="btn btn-outline-danger btn-sm">{{ $request->status === 'draft' ? 'Delete Draft' : 'Delete' }}</button>
+                </form>
             @endif
         </div>
         <div class="oh-statusbar">

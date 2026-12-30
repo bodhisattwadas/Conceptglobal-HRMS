@@ -39,6 +39,7 @@ class LoanController extends Controller
 
         $status = $request->string('status')->toString();
         $loans = EmployeeLoan::with('employee', 'department', 'jobPosition', 'company')
+            ->withSum('installments as paid_installments_sum', 'paid_amount')
             ->when(! $isPayrollAdmin, fn ($q) => $q->where('employee_id', $user->employee->id))
             ->when($status !== '', fn ($q) => $q->where('status', $status))
             ->latest()
@@ -144,16 +145,17 @@ class LoanController extends Controller
                 ->get();
 
             $blocked = $loans->filter(function (EmployeeLoan $loan): bool {
-                $hasPaidInstallments = $loan->installments->contains(
-                    fn (EmployeeLoanInstallment $installment): bool => (float) $installment->paid_amount > 0
-                );
+                $hasPaidInstallments = (float) $loan->total_paid_amount > 0
+                    || $loan->installments->contains(
+                        fn (EmployeeLoanInstallment $installment): bool => (float) $installment->paid_amount > 0
+                    );
 
-                return ! in_array($loan->status, ['draft', 'cancelled'], true) || $hasPaidInstallments;
+                return ! in_array($loan->status, ['draft', 'submitted', 'refused', 'cancelled'], true) || $hasPaidInstallments;
             });
 
             if ($blocked->isNotEmpty()) {
                 throw ValidationException::withMessages([
-                    'loan_ids' => 'Only draft or cancelled loans with zero recorded repayments can be deleted.',
+                    'loan_ids' => 'Only draft, submitted, refused, or cancelled loans with zero recorded repayments can be deleted.',
                 ]);
             }
 
@@ -406,6 +408,45 @@ class LoanController extends Controller
         $this->syncLoanTotals($loan);
 
         return redirect()->route('loans.show', $loan)->with('status', $action === 'submit' ? 'Loan submitted.' : 'Loan draft updated.');
+    }
+
+    public function destroy(Request $request, EmployeeLoan $loan): RedirectResponse
+    {
+        $this->authorizeLoanMutation($loan);
+
+        $canManageLoans = $this->canManagePayrollLoans($request->user());
+
+        DB::transaction(function () use ($request, $loan, $canManageLoans): void {
+            $locked = EmployeeLoan::query()
+                ->with('installments')
+                ->lockForUpdate()
+                ->findOrFail($loan->id);
+
+            $hasPaidInstallments = (float) $locked->total_paid_amount > 0
+                || $locked->installments->contains(
+                    fn (EmployeeLoanInstallment $installment): bool => (float) $installment->paid_amount > 0
+                );
+
+            if ($canManageLoans) {
+                if (! in_array($locked->status, ['draft', 'submitted', 'refused', 'cancelled'], true) || $hasPaidInstallments) {
+                    throw ValidationException::withMessages([
+                        'loan' => 'Only draft, submitted, refused, or cancelled loans with zero recorded repayments can be deleted. Cancel an approved unpaid loan first if you want to remove it.',
+                    ]);
+                }
+            } elseif ($locked->status !== 'draft' || $hasPaidInstallments) {
+                abort(403, 'Only draft loans can be deleted.');
+            }
+
+            $oldValues = [
+                'loan_number' => $locked->loan_number,
+                'status' => $locked->status,
+            ];
+
+            $locked->delete();
+            $this->auditLogger->log('loan.deleted', $locked, $oldValues, null, $request);
+        });
+
+        return redirect()->route('loans.index')->with('status', 'Loan deleted.');
     }
 
     public function computeInstallments(EmployeeLoan $loan): RedirectResponse

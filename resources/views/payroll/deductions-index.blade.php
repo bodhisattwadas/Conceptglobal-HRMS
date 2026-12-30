@@ -140,11 +140,25 @@
                 <td>{{ $deduction->reason }}</td>
                 @if($canManageDeductions)
                     <td>
-                        @if($deduction->status === 'pending')
-                            <form method="post" action="{{ route('payroll.deductions.waive', $deduction) }}">
-                                @csrf
-                                <button type="submit" class="btn btn-oh-light btn-sm">Waive</button>
-                            </form>
+                        @if($deduction->status !== 'applied')
+                            <div class="d-inline-flex gap-1 align-items-center">
+                                @if($deduction->status === 'pending')
+                                    <form method="post" action="{{ route('payroll.deductions.waive', $deduction) }}">
+                                        @csrf
+                                        <button type="submit" class="btn btn-oh-light btn-sm">Waive</button>
+                                    </form>
+                                @endif
+                                @php
+                                    $deleteConfirm = $deduction->source_type === 'late_arrival'
+                                        ? 'Delete this late-arrival deduction permanently? Note: Waive suppresses future regeneration for the pair, while Delete removes the entry permanently.'
+                                        : 'Delete this payroll deduction?';
+                                @endphp
+                                <form method="post" action="{{ route('payroll.deductions.destroy', $deduction) }}" onsubmit="return confirm(@js($deleteConfirm));">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
+                                </form>
+                            </div>
                         @else
                             <span class="text-muted small">-</span>
                         @endif
