@@ -32,12 +32,19 @@ class AuthController extends BaseAttendanceApiController
 
     public function login(Request $request): JsonResponse
     {
-        $credentials = $request->validate([
+        $validated = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
+            'remember' => ['nullable', 'boolean'],
         ]);
 
-        if (! Auth::attempt($credentials, false)) {
+        $credentials = [
+            'email' => $validated['email'],
+            'password' => $validated['password'],
+        ];
+        $remember = (bool) ($validated['remember'] ?? false);
+
+        if (! Auth::attempt($credentials, $remember)) {
             return $this->errorResponse($request, 'AUTH_REQUIRED', 'Invalid email or password.', 401);
         }
 

@@ -39,6 +39,15 @@
           />
         </div>
 
+        <label class="flex items-center gap-2.5 text-xs text-slate-600 select-none cursor-pointer">
+          <input
+            v-model="remember"
+            type="checkbox"
+            class="rounded border-slate-300 text-[#7e57a3] focus:ring-[#7e57a3]"
+          />
+          <span>Keep this device signed in (recommended for office kiosk)</span>
+        </label>
+
         <button
           type="submit"
           :disabled="submitting || !authState.online"
@@ -64,6 +73,7 @@ import { authState, defaultHomePath, loginWithCredentials } from '../state/auth'
 const router = useRouter();
 const email = ref('');
 const password = ref('');
+const remember = ref(true);
 const submitting = ref(false);
 const errorMessage = ref('');
 
@@ -71,7 +81,7 @@ async function submit() {
   errorMessage.value = '';
   submitting.value = true;
   try {
-    const profile = await loginWithCredentials(email.value, password.value);
+    const profile = await loginWithCredentials(email.value, password.value, remember.value);
     router.replace(defaultHomePath(profile));
   } catch (err) {
     errorMessage.value = err?.message || 'Unable to sign in.';

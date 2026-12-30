@@ -692,6 +692,71 @@ class AttendanceAppMatrixTest extends TestCase
         $this->assertCount(2, $record->captures);
     }
 
+    public function test_persistent_remember_me_login_and_zero_idle_timeout_for_always_on_station(): void
+    {
+        $company = Company::create(['name' => 'Always On Co', 'is_active' => true]);
+        $admin = User::factory()->create([
+            'email' => 'kiosk-admin@example.test',
+            'password' => Hash::make('StrongPass123!'),
+            'access_level' => 'super_admin',
+            'remember_token' => null,
+        ]);
+
+        // 1) Web login with remember=true persists remember_token and issues HttpOnly remember cookie
+        $loginResponse = $this->postJson('/api/attendance-app/v1/login', [
+            'email' => 'kiosk-admin@example.test',
+            'password' => 'StrongPass123!',
+            'remember' => true,
+        ])->assertOk();
+
+        $this->assertNotNull($admin->fresh()->remember_token);
+        $hasRememberCookie = collect($loginResponse->headers->getCookies())
+            ->contains(fn ($cookie): bool => str_starts_with($cookie->getName(), 'remember_web_'));
+        $this->assertTrue($hasRememberCookie, 'Expected Laravel remember_web_* cookie to be issued.');
+
+        // 2) With session_idle_timeout_minutes=0, station stays active across 24+ hours and prune does not stop it
+        $station = AttendanceStation::create([
+            'company_id' => $company->id,
+            'name' => '24x7 Gate',
+            'is_active' => true,
+            'allowed_modes' => ['AUTO', 'CHECK_IN', 'CHECK_OUT'],
+        ]);
+
+        config()->set('attendance_app.session_idle_timeout_minutes', 0);
+        Carbon::setTestNow(Carbon::create(2026, 8, 26, 4, 0, 0, 'UTC'));
+
+        $started = $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/stations/{$station->id}/sessions")
+            ->assertCreated();
+        $sessionId = $started->json('session_id');
+
+        // Advance 26 hours overnight
+        Carbon::setTestNow(Carbon::create(2026, 8, 27, 6, 0, 0, 'UTC'));
+        $this->artisan('attendance-app:prune')->assertSuccessful();
+
+        $this->actingAs($admin)
+            ->getJson("/api/attendance-app/v1/sessions/{$sessionId}/current-qr")
+            ->assertOk()
+            ->assertJsonPath('status', 'active')
+            ->assertJsonPath('needs_refresh', true);
+
+        $this->actingAs($admin)
+            ->postJson("/api/attendance-app/v1/sessions/{$sessionId}/refresh")
+            ->assertOk()
+            ->assertJsonPath('status', 'active');
+
+        // 3) When idle timeout IS enabled (>0), expired session reports meta.status='timed_out' and station_id for auto-resume
+        config()->set('attendance_app.session_idle_timeout_minutes', 15);
+        Carbon::setTestNow(Carbon::create(2026, 8, 27, 6, 30, 0, 'UTC'));
+
+        $this->actingAs($admin)
+            ->getJson("/api/attendance-app/v1/sessions/{$sessionId}/current-qr")
+            ->assertStatus(410)
+            ->assertJsonPath('error.code', 'SESSION_STOPPED')
+            ->assertJsonPath('error.meta.status', 'timed_out')
+            ->assertJsonPath('error.meta.station_id', $station->id);
+    }
+
     private function fakeJpeg(): UploadedFile
     {
         $img = imagecreatetruecolor(400, 400);

@@ -37,7 +37,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest(path, { method = 'GET', body = null, isFormData = false, signal = null, requestId = null } = {}) {
+export async function apiRequest(
+  path,
+  { method = 'GET', body = null, isFormData = false, signal = null, requestId = null, _csrfRetried = false } = {}
+) {
   const headers = {
     Accept: 'application/json',
     'X-Requested-With': 'XMLHttpRequest',
@@ -47,11 +50,11 @@ export async function apiRequest(path, { method = 'GET', body = null, isFormData
   if (nativeBearerToken) {
     headers.Authorization = `Bearer ${nativeBearerToken}`;
   } else if (method !== 'GET' && method !== 'HEAD') {
+    // Prefer Laravel's live XSRF-TOKEN cookie so overnight session restores are never overridden by a stale in-memory token.
     const xsrf = readXsrfCookie();
     if (xsrf) {
       headers['X-XSRF-TOKEN'] = xsrf;
-    }
-    if (csrfToken) {
+    } else if (csrfToken) {
       headers['X-CSRF-TOKEN'] = csrfToken;
     }
   }
@@ -100,6 +103,22 @@ export async function apiRequest(path, { method = 'GET', body = null, isFormData
   }
 
   if (!response.ok) {
+    // Auto-recover once from HTTP 419 (expired CSRF after overnight sleep) when remember-me restores the session.
+    if (response.status === 419 && !_csrfRetried && !nativeBearerToken && method !== 'GET' && method !== 'HEAD') {
+      try {
+        await fetch(`${API_BASE}/${path === '/login' ? 'health' : 'profile'}`, {
+          method: 'GET',
+          headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal,
+        });
+      } catch {
+        // Proceed to retry or surface original error
+      }
+      return apiRequest(path, { method, body, isFormData, signal, requestId, _csrfRetried: true });
+    }
+
     const errObj = data?.error || {};
     const message = errObj.message || data?.message || `Request failed (${response.status})`;
     const code = errObj.code || (response.status === 401 ? 'AUTH_REQUIRED' : response.status === 419 ? 'SESSION_EXPIRED' : 'SERVER_ERROR');

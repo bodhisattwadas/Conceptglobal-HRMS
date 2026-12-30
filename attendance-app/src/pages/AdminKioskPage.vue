@@ -139,13 +139,23 @@
             class="w-64 h-64 sm:w-72 sm:h-72 rounded-3xl border border-slate-800 bg-slate-900 flex flex-col items-center justify-center p-6 text-center space-y-3"
           >
             <p class="text-sm font-medium text-slate-200">{{ statusMessage }}</p>
-            <router-link
-              v-if="sessionEnded"
-              to="/admin"
-              class="rounded-xl bg-[#7e57a3] hover:bg-[#6d4894] text-white text-xs font-semibold px-4 py-2"
-            >
-              Back to Stations
-            </router-link>
+            <div v-if="sessionEnded" class="flex flex-wrap items-center justify-center gap-2">
+              <button
+                v-if="stationId"
+                type="button"
+                :disabled="resumingSession"
+                @click="resumeNewSession(stationId)"
+                class="rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 cursor-pointer"
+              >
+                {{ resumingSession ? 'Starting...' : 'Start New Session' }}
+              </button>
+              <router-link
+                to="/admin"
+                class="rounded-xl bg-[#7e57a3] hover:bg-[#6d4894] text-white text-xs font-semibold px-4 py-2"
+              >
+                Back to Stations
+              </router-link>
+            </div>
           </div>
 
           <p v-if="qrDataUrl && connected && !sessionEnded" class="mt-4 text-xs text-slate-400 text-center">
@@ -266,7 +276,7 @@ import {
   openCameraStream,
   stopCameraStream,
 } from '../camera/cameraAdapter';
-import { authState } from '../state/auth';
+import { authState, loadProfile } from '../state/auth';
 
 const route = useRoute();
 const router = useRouter();
@@ -280,6 +290,7 @@ const cameraError = ref('');
 const cameras = ref([]);
 const selectedCameraIdx = ref(0);
 
+const stationId = ref(null);
 const stationName = ref('');
 const locationLabel = ref('');
 const mode = ref('AUTO');
@@ -287,6 +298,7 @@ const sequence = ref(0);
 const qrDataUrl = ref('');
 const connected = ref(false);
 const sessionEnded = ref(false);
+const resumingSession = ref(false);
 const stopping = ref(false);
 const statusMessage = ref('Loading active QR code...');
 const counts = reactive({
@@ -517,6 +529,7 @@ async function applyQrResponse(res, generation) {
   if (destroyed || generation !== activePollGeneration) return;
   if (res.sequence && res.sequence < sequence.value) return;
 
+  stationId.value = res.station_id || stationId.value;
   stationName.value = res.station_name || stationName.value;
   locationLabel.value = res.location_label || '';
   mode.value = res.mode || mode.value;
@@ -536,6 +549,46 @@ async function applyQrResponse(res, generation) {
     activeCapture.value = null;
     autoCountdown.value = 0;
     captureError.value = '';
+  }
+}
+
+async function resumeNewSession(targetStationId) {
+  if (!targetStationId || resumingSession.value || destroyed) return;
+  resumingSession.value = true;
+  statusMessage.value = 'Starting a fresh Entry & Exit session...';
+  try {
+    const started = await apiRequest(`/stations/${targetStationId}/sessions`, {
+      method: 'POST',
+      body: { mode: 'AUTO' },
+    });
+    const nextSessionId = started.session_id;
+    sessionEnded.value = false;
+    sequence.value = 0;
+    lastRenderedPayload = '';
+    handledScanIds.clear();
+    await router.replace(`/admin/kiosk/${nextSessionId}`);
+    if (!cameraReady.value) {
+      startStationCamera();
+    }
+    pollOnce();
+    pollSummary();
+  } catch (err) {
+    if (err?.code === 'SESSION_ALREADY_ACTIVE' && err?.meta?.active_session_id) {
+      sessionEnded.value = false;
+      sequence.value = 0;
+      lastRenderedPayload = '';
+      await router.replace(`/admin/kiosk/${err.meta.active_session_id}`);
+      if (!cameraReady.value) {
+        startStationCamera();
+      }
+      pollOnce();
+      pollSummary();
+      return;
+    }
+    sessionEnded.value = true;
+    clearDisplayedQr(err?.message || 'Unable to start a new session.');
+  } finally {
+    resumingSession.value = false;
   }
 }
 
@@ -565,19 +618,45 @@ async function pollOnce() {
   } catch (err) {
     if (err?.name === 'AbortError' || destroyed) return;
 
-    if (err?.status === 401 || err?.status === 403) {
+    if (err?.status === 401) {
+      // Recheck /profile once so remember-me session restoration can recover cleanly before redirecting.
+      const restored = await loadProfile({ force: true });
+      if (restored && !destroyed) {
+        scheduleNextPoll(500);
+        return;
+      }
       connected.value = false;
       sessionEnded.value = true;
       clearDisplayedQr('Session authorization expired. Please sign in again.');
       stopTimers();
       stopStationCamera();
-      if (err.status === 401) {
-        router.replace('/login');
-      }
+      router.replace('/login');
+      return;
+    }
+
+    if (err?.status === 403) {
+      connected.value = false;
+      sessionEnded.value = true;
+      clearDisplayedQr('You are no longer authorized to operate this station.');
+      stopTimers();
+      stopStationCamera();
       return;
     }
 
     if (err?.status === 410 || err?.status === 404) {
+      const targetStationId = err?.meta?.station_id || stationId.value;
+      if (targetStationId) {
+        stationId.value = targetStationId;
+      }
+
+      // Auto-resume seamlessly ONLY if the session timed out overnight (never override manual Stop or Security Revoke).
+      if (err?.status === 410 && err?.meta?.status === 'timed_out' && targetStationId) {
+        connected.value = false;
+        stopTimers();
+        await resumeNewSession(targetStationId);
+        return;
+      }
+
       connected.value = false;
       sessionEnded.value = true;
       clearDisplayedQr(err?.message || 'This attendance session has ended.');

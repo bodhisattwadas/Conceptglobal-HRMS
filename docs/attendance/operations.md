@@ -1,10 +1,10 @@
 # Operations & Maintenance Guide — QR Attendance Extension
 
 ## 1. Daily Operator Workflow
-1. Open the QR Attendance app (`https://attendance.<yourdomain>/` or `/attendance-app/`) and sign in with your HRMS credentials.
+1. Open the QR Attendance app (`https://attendance.<yourdomain>/` or `/attendance-app/`) and sign in with your HRMS credentials with **Keep this device signed in** checked (uses Laravel's encrypted HttpOnly remember-me cookie so the entrance station stays signed in across days/reboots without daily login). For security, prefer assigning a dedicated **QR Station Operator** user account rather than leaving a full Super Admin logged in on an unattended desk.
 2. Go to **Stations**, select your office entrance station, and click **Start Attendance Kiosk** (single unified **Entry & Exit** session — no need to switch sessions between morning and evening).
-3. Keep the kiosk screen visible at the entrance (click **Full Screen** to hide top/bottom bars). Each employee's **1st scan** of the day automatically checks them **In**, and their **2nd scan** (after the 2-minute accidental double-scan cooldown) automatically checks them **Out**, with hands-free 3-second station front-camera photo capture.
-4. At end of day, click **Stop Session** (or **Security Revoke** if a screen was left unattended).
+3. Keep the kiosk screen visible at the entrance (click **Full Screen** to hide top/bottom bars). Each employee's **1st scan** of the day automatically checks them **In**, and their **2nd scan** (after the 2-minute accidental double-scan cooldown) automatically checks them **Out**, with hands-free 3-second station front-camera photo capture. If the station PC sleeps overnight, the kiosk automatically refreshes its CSRF session and seamlessly resumes on wake (unless an operator explicitly clicked **Stop Session** or **Security Revoke**).
+4. Use **Stop Session** for planned maintenance, or **Security Revoke** if an unattended screen is suspected compromised.
 
 ## 2. Employee Workflow & Fallback
 1. Sign in with existing HRMS email/password, tap **Scan QR to Check In / Check Out**, scan the entrance QR with the rear camera, then capture and submit a live front-camera selfie within 60 seconds.

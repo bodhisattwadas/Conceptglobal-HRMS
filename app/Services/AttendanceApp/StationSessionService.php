@@ -120,10 +120,20 @@ class StationSessionService
         $session->refresh()->loadMissing('station', 'currentQrToken');
 
         if (! $session->isActive() || $this->hasIdleTimedOut($session, $now)) {
+            $effectiveStatus = $session->isActive()
+                ? AttendanceSession::STATUS_TIMED_OUT
+                : $session->status;
+
             throw new AttendanceAppException(
                 'SESSION_STOPPED',
-                'This attendance session is no longer active.',
-                410
+                $effectiveStatus === AttendanceSession::STATUS_TIMED_OUT
+                    ? 'This attendance session timed out due to inactivity.'
+                    : 'This attendance session is no longer active.',
+                410,
+                [
+                    'status' => $effectiveStatus,
+                    'station_id' => $session->station_id,
+                ]
             );
         }
 
@@ -184,7 +194,11 @@ class StationSessionService
                 throw new AttendanceAppException(
                     'SESSION_STOPPED',
                     'This attendance session is no longer active.',
-                    410
+                    410,
+                    [
+                        'status' => $lockedSession->status,
+                        'station_id' => $lockedSession->station_id,
+                    ]
                 );
             }
 
@@ -194,7 +208,11 @@ class StationSessionService
                 throw new AttendanceAppException(
                     'SESSION_STOPPED',
                     'This attendance session timed out due to inactivity.',
-                    410
+                    410,
+                    [
+                        'status' => AttendanceSession::STATUS_TIMED_OUT,
+                        'station_id' => $lockedSession->station_id,
+                    ]
                 );
             }
 
@@ -391,7 +409,11 @@ class StationSessionService
 
     public function hasIdleTimedOut(AttendanceSession $session, CarbonInterface $now): bool
     {
-        $timeoutMinutes = max(1, (int) config('attendance_app.session_idle_timeout_minutes', 15));
+        $timeoutMinutes = (int) config('attendance_app.session_idle_timeout_minutes', 15);
+        if ($timeoutMinutes <= 0) {
+            return false;
+        }
+
         $lastActive = $session->last_activity_at ?? $session->started_at;
 
         return $lastActive !== null && $lastActive->copy()->addMinutes($timeoutMinutes)->lte($now);

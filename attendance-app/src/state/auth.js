@@ -37,12 +37,12 @@ export async function loadProfile({ force = false } = {}) {
   return authState.profile;
 }
 
-export async function loginWithCredentials(email, password) {
+export async function loginWithCredentials(email, password, remember = true) {
   // Ensure XSRF cookie exists before login POST
   await apiRequest('/health').catch(() => {});
   const res = await apiRequest('/login', {
     method: 'POST',
-    body: { email, password },
+    body: { email, password, remember: Boolean(remember) },
   });
   authState.profile = res.profile;
   authState.initialized = true;

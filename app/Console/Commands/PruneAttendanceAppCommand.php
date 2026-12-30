@@ -28,14 +28,15 @@ class PruneAttendanceAppCommand extends Command
         $batch = max(1, min(1000, (int) $this->option('batch')));
         $now = Carbon::now();
 
-        $idleMinutes = max(1, (int) config('attendance_app.session_idle_timeout_minutes', 15));
-        $idleCutoff = $now->copy()->subMinutes($idleMinutes);
+        $idleMinutes = (int) config('attendance_app.session_idle_timeout_minutes', 15);
 
-        // 1. Idle-timed-out active sessions
-        $staleSessions = AttendanceSession::query()
-            ->where('status', AttendanceSession::STATUS_ACTIVE)
-            ->where('last_activity_at', '<=', $idleCutoff)
-            ->get();
+        // 1. Idle-timed-out active sessions (skipped when idle timeout is disabled via 0)
+        $staleSessions = $idleMinutes > 0
+            ? AttendanceSession::query()
+                ->where('status', AttendanceSession::STATUS_ACTIVE)
+                ->where('last_activity_at', '<=', $now->copy()->subMinutes($idleMinutes))
+                ->get()
+            : collect();
 
         $timedOutCount = $staleSessions->count();
         if (! $dryRun && $timedOutCount > 0) {
